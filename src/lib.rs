@@ -748,9 +748,9 @@ impl Database {
     /// A missing or non-SHA-256 checksum is reported as `None`, not as a failure.
     pub async fn verify_artifact(&self, artifact_id: &str) -> Result<ArtifactIntegrity> {
         let row = sqlx::query("SELECT checksum, size_bytes, data FROM artifacts WHERE id = ?")
-        .bind(artifact_id)
-        .fetch_one(&self.pool)
-        .await?;
+            .bind(artifact_id)
+            .fetch_one(&self.pool)
+            .await?;
         let checksum: Option<String> = sqlx::Row::try_get(&row, "checksum")?;
         let stored_size: i64 = sqlx::Row::try_get(&row, "size_bytes")?;
         let data: Vec<u8> = sqlx::Row::try_get(&row, "data")?;
@@ -890,12 +890,7 @@ mod tests {
 
         let bytes = b"artifact bytes";
         let artifact = db
-            .store_artifact_with_sha256(
-                &run.id,
-                "trace.bin",
-                "application/octet-stream",
-                bytes,
-            )
+            .store_artifact_with_sha256(&run.id, "trace.bin", "application/octet-stream", bytes)
             .await
             .unwrap();
         assert_eq!(db.artifact_data(&artifact.id).await.unwrap(), bytes);
