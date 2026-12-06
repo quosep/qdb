@@ -3,11 +3,15 @@ use chrono::Utc;
 use serde_json::Value;
 use uuid::Uuid;
 
-use crate::{run_from_row, Result, Run, RunStatus};
 use super::SqliteBackend;
+use crate::{run_from_row, Result, Run, RunStatus};
 
 impl SqliteBackend {
-    pub(crate) async fn create_run(&self, experiment_id: &str, config: Option<&Value>) -> Result<Run> {
+    pub(crate) async fn create_run(
+        &self,
+        experiment_id: &str,
+        config: Option<&Value>,
+    ) -> Result<Run> {
         let now = Utc::now();
         let config = config
             .cloned()
@@ -46,7 +50,12 @@ impl SqliteBackend {
         run_from_row(&row)
     }
 
-    pub(crate) async fn runs(&self, experiment_id: &str, limit: u32, offset: u32) -> Result<Vec<Run>> {
+    pub(crate) async fn runs(
+        &self,
+        experiment_id: &str,
+        limit: u32,
+        offset: u32,
+    ) -> Result<Vec<Run>> {
         let rows = sqlx::query(
             "SELECT id, experiment_id, status, config_json, started_at, completed_at FROM runs WHERE experiment_id = ? ORDER BY started_at DESC, id LIMIT ? OFFSET ?",
         )
