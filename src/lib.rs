@@ -7,7 +7,10 @@
 use std::path::Path;
 
 mod backend;
-use backend::{SqliteBackend, SqliteTransaction};
+use backend::{
+    artifact_from_row, experiment_from_row, report_from_row, result_from_row, run_from_row,
+    SqliteBackend, SqliteTransaction,
+};
 
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 
@@ -1324,83 +1327,6 @@ fn validate_new_backup_destination(destination: &Path) -> Result<()> {
             destination.display()
         ))),
     }
-}
-
-fn parse_timestamp(value: &str) -> Result<DateTime<Utc>> {
-    Ok(DateTime::parse_from_rfc3339(value)
-        .map_err(|error| sqlx::Error::Decode(Box::new(error)))?
-        .with_timezone(&Utc))
-}
-
-fn experiment_from_row(row: &sqlx::sqlite::SqliteRow) -> Result<Experiment> {
-    Ok(Experiment {
-        id: sqlx::Row::try_get(row, "id")?,
-        name: sqlx::Row::try_get(row, "name")?,
-        description: sqlx::Row::try_get(row, "description")?,
-        metadata: serde_json::from_str(&sqlx::Row::try_get::<String, _>(row, "metadata_json")?)?,
-        created_at: parse_timestamp(&sqlx::Row::try_get::<String, _>(row, "created_at")?)?,
-        updated_at: parse_timestamp(&sqlx::Row::try_get::<String, _>(row, "updated_at")?)?,
-    })
-}
-
-fn run_from_row(row: &sqlx::sqlite::SqliteRow) -> Result<Run> {
-    let status: String = sqlx::Row::try_get(row, "status")?;
-    let status = match status.as_str() {
-        "running" => RunStatus::Running,
-        "completed" => RunStatus::Completed,
-        "failed" => RunStatus::Failed,
-        "cancelled" => RunStatus::Cancelled,
-        _ => {
-            return Err(QdbError::Database(sqlx::Error::Decode(Box::new(
-                std::io::Error::other("unknown run status"),
-            ))))
-        }
-    };
-    let completed_at: Option<String> = sqlx::Row::try_get(row, "completed_at")?;
-    Ok(Run {
-        id: sqlx::Row::try_get(row, "id")?,
-        experiment_id: sqlx::Row::try_get(row, "experiment_id")?,
-        status,
-        config: serde_json::from_str(&sqlx::Row::try_get::<String, _>(row, "config_json")?)?,
-        started_at: parse_timestamp(&sqlx::Row::try_get::<String, _>(row, "started_at")?)?,
-        completed_at: completed_at.as_deref().map(parse_timestamp).transpose()?,
-    })
-}
-
-fn result_from_row(row: &sqlx::sqlite::SqliteRow) -> Result<ResultRecord> {
-    Ok(ResultRecord {
-        id: sqlx::Row::try_get(row, "id")?,
-        run_id: sqlx::Row::try_get(row, "run_id")?,
-        name: sqlx::Row::try_get(row, "name")?,
-        payload: serde_json::from_str(&sqlx::Row::try_get::<String, _>(row, "payload_json")?)?,
-        created_at: parse_timestamp(&sqlx::Row::try_get::<String, _>(row, "created_at")?)?,
-    })
-}
-
-fn report_from_row(row: &sqlx::sqlite::SqliteRow) -> Result<ReportRecord> {
-    Ok(ReportRecord {
-        id: sqlx::Row::try_get(row, "id")?,
-        run_id: sqlx::Row::try_get(row, "run_id")?,
-        schema_id: sqlx::Row::try_get(row, "schema_id")?,
-        schema_version: u32::try_from(sqlx::Row::try_get::<i64, _>(row, "schema_version")?)
-            .map_err(|error| QdbError::Database(sqlx::Error::Decode(Box::new(error))))?,
-        format: sqlx::Row::try_get(row, "format")?,
-        document: serde_json::from_str(&sqlx::Row::try_get::<String, _>(row, "document_json")?)?,
-        created_at: parse_timestamp(&sqlx::Row::try_get::<String, _>(row, "created_at")?)?,
-    })
-}
-
-fn artifact_from_row(row: &sqlx::sqlite::SqliteRow) -> Result<ArtifactRecord> {
-    Ok(ArtifactRecord {
-        id: sqlx::Row::try_get(row, "id")?,
-        run_id: sqlx::Row::try_get(row, "run_id")?,
-        name: sqlx::Row::try_get(row, "name")?,
-        media_type: sqlx::Row::try_get(row, "media_type")?,
-        checksum: sqlx::Row::try_get(row, "checksum")?,
-        size_bytes: usize::try_from(sqlx::Row::try_get::<i64, _>(row, "size_bytes")?)
-            .map_err(|error| QdbError::Database(sqlx::Error::Decode(Box::new(error))))?,
-        created_at: parse_timestamp(&sqlx::Row::try_get::<String, _>(row, "created_at")?)?,
-    })
 }
 
 #[cfg(test)]
