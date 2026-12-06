@@ -650,6 +650,12 @@ impl Database {
                         artifact.id
                     )));
                 }
+                let size_bytes = i64::try_from(artifact.size_bytes).map_err(|_| {
+                    QdbError::InvalidExport(format!(
+                        "artifact '{}' is too large for the database",
+                        artifact.id
+                    ))
+                })?;
                 if let Some(expected) = artifact
                     .checksum
                     .as_deref()
@@ -671,7 +677,7 @@ impl Database {
                 .bind(&artifact.media_type)
                 .bind(&artifact.checksum)
                 .bind(data)
-                .bind(i64::try_from(artifact.size_bytes).unwrap_or(i64::MAX))
+                .bind(size_bytes)
                 .bind(artifact.created_at.to_rfc3339())
                 .execute(&mut *tx)
                 .await?;
