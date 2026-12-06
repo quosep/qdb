@@ -751,10 +751,17 @@ mod tests {
             1
         );
         assert_eq!(
-            db.results_named(&run.id, "measurement").await.unwrap().len(),
+            db.results_named(&run.id, "measurement")
+                .await
+                .unwrap()
+                .len(),
             1
         );
-        assert!(db.results_named(&run.id, "missing").await.unwrap().is_empty());
+        assert!(db
+            .results_named(&run.id, "missing")
+            .await
+            .unwrap()
+            .is_empty());
 
         db.complete_run(&run.id).await.unwrap();
         assert!(matches!(
