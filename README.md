@@ -71,6 +71,20 @@ List methods use a minimum page size of one when `limit` is zero. Results are or
 
 The `experiment_snapshot` API gathers each run's events, results, reports, and artifact metadata under its experiment. Artifact bytes are deliberately excluded and remain available through `artifact_data`, avoiding eager loading of potentially large binary data. The aggregate reads all records inside one SQLite transaction, providing a consistent point-in-time view while concurrent writers are active. For portable archival, `export_experiment` returns a versioned `quosep.qdb.experiment` document; `export_experiment_json` returns its pretty-printed JSON representation. Unlike snapshots, exports include every artifact's original bytes encoded with standard base64, so the document is self-contained. Export metadata and artifact bytes are read within the same SQLite transaction, preserving a consistent point-in-time view. `import_experiment` and `import_experiment_json` restore an export in one transaction, preserve record identifiers and timestamps, regenerate database-local event sequence numbers in their original order, and validate artifact byte lengths and SHA-256 checksums. Identifier conflicts or invalid data roll back the entire import. The current export format is version 1. The `health_check` API runs SQLite's full integrity check and reports the latest successfully applied schema migration version; `DatabaseHealth::is_ok` is true only when SQLite returns exactly `ok`. The `checkpoint_wal` API exposes SQLite's passive, full, restart, and truncate checkpoint modes and reports busy state plus WAL/checkpointed frame counts. Passive mode is non-blocking; the other modes may wait for database readers or writers. The API is asynchronous. `backup_to` creates a consistent standalone SQLite snapshot through `VACUUM INTO`; it is safe with WAL mode and refuses to overwrite an existing destination. `restore_from_backup` validates SQLite integrity and the QDB schema version, then restores through SQLite into a new file and returns the opened database. It rejects invalid or incompatible backups and does not overwrite existing destinations. The initial release focuses on SQLite; PostgreSQL is planned as the first server backend.
 
+## Backend architecture
+
+SQLite connection setup, migration initialization, integrity checks, WAL
+checkpointing, and snapshot creation are implemented by the internal
+`SqliteBackend` adapter in `src/backend/sqlite.rs`. The public `Database`
+API delegates these maintenance operations to that adapter while retaining
+QDB-level validation and error types.
+
+This is an incremental internal boundary, not yet a pluggable multi-backend
+interface: CRUD queries, row decoding, transactions, and backup restoration
+still contain SQLite-specific implementation details. PostgreSQL support will
+require a deliberate query/transaction abstraction rather than treating the
+SQLite adapter as interchangeable today.
+
 ## Development
 
 ```sh
