@@ -962,7 +962,9 @@ impl Database {
         limit: u32,
         offset: u32,
     ) -> Result<Vec<Experiment>> {
-        self.pool.search_experiments(name_query, limit, offset).await
+        self.pool
+            .search_experiments(name_query, limit, offset)
+            .await
     }
 
     /// Retrieve a run by its identifier.
@@ -985,7 +987,9 @@ impl Database {
         limit: u32,
         offset: u32,
     ) -> Result<Vec<Run>> {
-        self.pool.runs_with_status(experiment_id, status, limit, offset).await
+        self.pool
+            .runs_with_status(experiment_id, status, limit, offset)
+            .await
     }
 
     /// Retrieve all JSON results for a run, oldest first.
