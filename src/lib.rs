@@ -456,12 +456,7 @@ impl Database {
     }
 
     /// List runs belonging to an experiment, newest first.
-    pub async fn runs(
-        &self,
-        experiment_id: &str,
-        limit: u32,
-        offset: u32,
-    ) -> Result<Vec<Run>> {
+    pub async fn runs(&self, experiment_id: &str, limit: u32, offset: u32) -> Result<Vec<Run>> {
         let rows = sqlx::query(
             "SELECT id, experiment_id, status, config_json, started_at, completed_at FROM runs WHERE experiment_id = ? ORDER BY started_at DESC, id LIMIT ? OFFSET ?",
         )
@@ -525,7 +520,6 @@ impl Database {
     }
 }
 
-
 fn parse_timestamp(value: &str) -> Result<DateTime<Utc>> {
     Ok(DateTime::parse_from_rfc3339(value)
         .map_err(|error| sqlx::Error::Decode(Box::new(error)))?
@@ -550,7 +544,11 @@ fn run_from_row(row: &sqlx::sqlite::SqliteRow) -> Result<Run> {
         "completed" => RunStatus::Completed,
         "failed" => RunStatus::Failed,
         "cancelled" => RunStatus::Cancelled,
-        _ => return Err(QdbError::Database(sqlx::Error::Decode("unknown run status".into()))),
+        _ => {
+            return Err(QdbError::Database(sqlx::Error::Decode(Box::new(
+                std::io::Error::other("unknown run status"),
+            ))))
+        }
     };
     let completed_at: Option<String> = sqlx::Row::try_get(row, "completed_at")?;
     Ok(Run {
@@ -649,10 +647,16 @@ mod tests {
         assert_eq!(db.runs(&experiment.id, 10, 0).await.unwrap().len(), 1);
         assert_eq!(db.results(&run.id).await.unwrap().len(), 1);
         assert_eq!(db.reports(&run.id).await.unwrap().len(), 1);
-        assert_eq!(db.artifacts(&run.id).await.unwrap()[0].size_bytes, bytes.len());
+        assert_eq!(
+            db.artifacts(&run.id).await.unwrap()[0].size_bytes,
+            bytes.len()
+        );
 
         db.complete_run(&run.id).await.unwrap();
-        assert!(matches!(db.complete_run(&run.id).await, Err(QdbError::RunNotRunning(_))));
+        assert!(matches!(
+            db.complete_run(&run.id).await,
+            Err(QdbError::RunNotRunning(_))
+        ));
         let events = db.events(&run.id).await.unwrap();
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].event_type, "execution.started");
