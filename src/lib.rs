@@ -155,6 +155,41 @@ pub struct ArtifactRecord {
     pub created_at: DateTime<Utc>,
 }
 
+/// WAL checkpoint strategy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WalCheckpointMode {
+    /// Checkpoint as many frames as possible without waiting for readers/writers.
+    Passive,
+    /// Wait for readers and writers to finish before checkpointing.
+    Full,
+    /// Wait for readers and writers, then prevent new readers during checkpoint.
+    Restart,
+    /// Wait for readers and writers, then truncate the WAL file.
+    Truncate,
+}
+
+impl WalCheckpointMode {
+    fn as_sql(self) -> &'static str {
+        match self {
+            Self::Passive => "PASSIVE",
+            Self::Full => "FULL",
+            Self::Restart => "RESTART",
+            Self::Truncate => "TRUNCATE",
+        }
+    }
+}
+
+/// Outcome of a SQLite WAL checkpoint.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub struct WalCheckpointResult {
+    /// Whether SQLite could not complete the requested checkpoint.
+    pub busy: bool,
+    /// Number of frames currently in the WAL.
+    pub log_frames: i64,
+    /// Number of frames successfully checkpointed.
+    pub checkpointed_frames: i64,
+}
+
 /// Result of checking the SQLite database and its applied migrations.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct DatabaseHealth {
@@ -272,6 +307,23 @@ impl Database {
         Ok(DatabaseHealth {
             schema_version,
             integrity_messages,
+        })
+    }
+
+    /// Checkpoint the SQLite write-ahead log.
+    ///
+    /// Passive mode never waits for readers or writers. Full, Restart, and
+    /// Truncate modes may wait for other connections to release their locks.
+    pub async fn checkpoint_wal(
+        &self,
+        mode: WalCheckpointMode,
+    ) -> Result<WalCheckpointResult> {
+        let statement = format!("PRAGMA wal_checkpoint({})", mode.as_sql());
+        let row = sqlx::query(&statement).fetch_one(&self.pool).await?;
+        Ok(WalCheckpointResult {
+            busy: sqlx::Row::try_get::<i64, _>(&row, "busy")? != 0,
+            log_frames: sqlx::Row::try_get(&row, "log")?,
+            checkpointed_frames: sqlx::Row::try_get(&row, "checkpointed")?,
         })
     }
 
@@ -1572,6 +1624,34 @@ mod tests {
         assert!(!invalid_destination.exists());
 
         restored.close().await;
+    }
+
+    #[tokio::test]
+    async fn checkpoints_wal_and_keeps_database_healthy() {
+        let directory = tempfile::tempdir().unwrap();
+        let db = Database::connect(DatabaseConfig::sqlite(directory.path().join("checkpoint.db")))
+            .await
+            .unwrap();
+
+        let experiment = db
+            .create_experiment("Checkpoint test", None)
+            .await
+            .unwrap();
+        let run = db.create_run(&experiment.id, None).await.unwrap();
+        db.append_event(&run.id, "checkpoint.test", None)
+            .await
+            .unwrap();
+
+        let result = db
+            .checkpoint_wal(WalCheckpointMode::Passive)
+            .await
+            .unwrap();
+        assert!(result.log_frames >= 0);
+        assert!(result.checkpointed_frames >= 0);
+        assert!(result.checkpointed_frames <= result.log_frames);
+        assert!(db.health_check().await.unwrap().is_ok());
+
+        db.close().await;
     }
 
     #[tokio::test]
