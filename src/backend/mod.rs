@@ -1,4 +1,5 @@
 //! Internal database backend adapters.
+mod events;
 mod experiments;
 mod rows;
 mod runs;
