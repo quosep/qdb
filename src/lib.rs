@@ -38,6 +38,8 @@ pub enum QdbError {
     InvalidExport(String),
     #[error("artifact payload is too large for SQLite: {0} bytes")]
     ArtifactTooLarge(usize),
+    #[error("invalid backup destination: {0}")]
+    InvalidBackupPath(String),
 }
 
 pub type Result<T> = std::result::Result<T, QdbError>;
@@ -256,10 +258,9 @@ impl Database {
     /// This runs SQLite's full integrity_check pragma, which may take time on
     /// large databases. It does not modify stored records.
     pub async fn health_check(&self) -> Result<DatabaseHealth> {
-        let integrity_messages: Vec<String> =
-            sqlx::query_scalar("PRAGMA integrity_check")
-                .fetch_all(&self.pool)
-                .await?;
+        let integrity_messages: Vec<String> = sqlx::query_scalar("PRAGMA integrity_check")
+            .fetch_all(&self.pool)
+            .await?;
         let schema_version: i64 = sqlx::query_scalar(
             "SELECT COALESCE(MAX(version), 0) FROM _sqlx_migrations WHERE success = 1",
         )
@@ -270,6 +271,43 @@ impl Database {
             schema_version,
             integrity_messages,
         })
+    }
+
+    /// Create a consistent SQLite snapshot at a new database file.
+    ///
+    /// SQLite's VACUUM INTO command includes committed WAL contents and creates
+    /// a standalone backup. The destination must not already exist.
+    pub async fn backup_to(&self, destination: impl AsRef<Path>) -> Result<()> {
+        let destination = destination.as_ref();
+        if destination.as_os_str().is_empty() || destination.file_name().is_none() {
+            return Err(QdbError::InvalidBackupPath(
+                "destination must name a file".to_owned(),
+            ));
+        }
+
+        match std::fs::symlink_metadata(destination) {
+            Ok(_) => {
+                return Err(QdbError::InvalidBackupPath(format!(
+                    "{} already exists",
+                    destination.display()
+                )));
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(QdbError::InvalidBackupPath(format!(
+                    "cannot inspect {}: {error}",
+                    destination.display()
+                )));
+            }
+        }
+
+        let destination = destination.to_string_lossy().into_owned();
+        sqlx::query("VACUUM INTO ?")
+            .bind(destination)
+            .execute(&self.pool)
+            .await?;
+
+        Ok(())
     }
 
     /// Create a research experiment.
@@ -397,8 +435,7 @@ impl Database {
     }
 
     /// Store a QReport document without interpreting or rendering it.
-    pub async fn store_report(
-        &self,
+    pub async fn store_report(        &self,
         run_id: &str,
         schema_id: &str,
         schema_version: u32,
@@ -797,8 +834,7 @@ impl Database {
     }
 
     async fn load_experiment_snapshot(
-        tx: &mut Transaction<'_, Sqlite>,
-        experiment_id: &str,
+        tx: &mut Transaction<'_, Sqlite>,        experiment_id: &str,
     ) -> Result<ExperimentSnapshot> {
         let experiment_row = sqlx::query(
             "SELECT id, name, description, metadata_json, created_at, updated_at FROM experiments WHERE id = ?",
@@ -1198,7 +1234,6 @@ impl Database {
             checksum_matches,
         })
     }
-
     /// Mark a running run as cancelled.
     pub async fn cancel_run(&self, run_id: &str) -> Result<()> {
         self.finish_run(run_id, RunStatus::Cancelled).await
@@ -1294,6 +1329,60 @@ fn artifact_from_row(row: &sqlx::sqlite::SqliteRow) -> Result<ArtifactRecord> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn creates_consistent_sqlite_backup_and_rejects_existing_destination() {
+        let directory = tempfile::tempdir().unwrap();
+        let database_path = directory.path().join("source.db");
+        let backup_path = directory.path().join("backup.db");
+        let db = Database::connect(DatabaseConfig::sqlite(&database_path))
+            .await
+            .unwrap();
+
+        let experiment = db
+            .create_experiment("Backup test", Some("WAL snapshot"))
+            .await
+            .unwrap();
+        let run = db.create_run(&experiment.id, None).await.unwrap();
+        db.store_result(&run.id, "answer", &serde_json::json!({"value": 42}))
+            .await
+            .unwrap();
+        db.store_artifact_with_sha256(
+            &run.id,
+            "payload.bin",
+            "application/octet-stream",
+            b"backup payload",
+        )
+        .await
+        .unwrap();
+
+        db.backup_to(&backup_path).await.unwrap();
+
+        let backup = Database::connect(DatabaseConfig::sqlite(&backup_path))
+            .await
+            .unwrap();
+        let restored_experiment = backup.experiment(&experiment.id).await.unwrap();
+        assert_eq!(restored_experiment, experiment);
+        assert_eq!(backup.results(&run.id).await.unwrap()[0].payload["value"], 42);
+        let artifact = backup.artifacts(&run.id).await.unwrap().remove(0);
+        assert_eq!(
+            backup.artifact_data(&artifact.id).await.unwrap(),
+            b"backup payload"
+        );
+        assert!(backup.health_check().await.unwrap().is_ok());
+
+        assert!(matches!(
+            db.backup_to(&backup_path).await,
+            Err(QdbError::InvalidBackupPath(_))
+        ));
+        assert!(matches!(
+            db.backup_to(&database_path).await,
+            Err(QdbError::InvalidBackupPath(_))
+        ));
+
+        backup.close().await;
+        db.close().await;
+    }
 
     #[tokio::test]
     async fn reports_database_health_and_schema_version() {
