@@ -368,19 +368,21 @@ impl Database {
     }
 
     async fn finish_run(&self, run_id: &str, status: RunStatus) -> Result<()> {
+        let now = Utc::now();
+        let mut tx = self.pool.begin().await?;
         let result = sqlx::query(
             "UPDATE runs SET status = ?, completed_at = ? WHERE id = ? AND status = 'running'",
         )
         .bind(status.as_str())
-        .bind(Utc::now().to_rfc3339())
+        .bind(now.to_rfc3339())
         .bind(run_id)
-        .execute(&self.pool)
+        .execute(&mut *tx)
         .await?;
 
         if result.rows_affected() == 0 {
             let exists: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM runs WHERE id = ?")
                 .bind(run_id)
-                .fetch_one(&self.pool)
+                .fetch_one(&mut *tx)
                 .await?;
             return if exists == 0 {
                 Err(QdbError::RunNotFound(run_id.to_owned()))
@@ -388,6 +390,21 @@ impl Database {
                 Err(QdbError::RunNotRunning(run_id.to_owned()))
             };
         }
+
+        let event_type = format!("run.{}", status.as_str());
+        let payload = serde_json::json!({ "status": status });
+        sqlx::query(
+            "INSERT INTO events (id, run_id, event_type, payload_json, occurred_at) VALUES (?, ?, ?, ?, ?)",
+        )
+        .bind(Uuid::new_v4().to_string())
+        .bind(run_id)
+        .bind(event_type)
+        .bind(serde_json::to_string(&payload)?)
+        .bind(now.to_rfc3339())
+        .execute(&mut *tx)
+        .await?;
+
+        tx.commit().await?;
         Ok(())
     }
 
@@ -658,8 +675,10 @@ mod tests {
             Err(QdbError::RunNotRunning(_))
         ));
         let events = db.events(&run.id).await.unwrap();
-        assert_eq!(events.len(), 1);
+        assert_eq!(events.len(), 2);
         assert_eq!(events[0].event_type, "execution.started");
+        assert_eq!(events[1].event_type, "run.completed");
+        assert_eq!(db.run(&run.id).await.unwrap().status, RunStatus::Completed);
         db.close().await;
     }
 }
