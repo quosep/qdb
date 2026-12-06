@@ -636,12 +636,14 @@ impl Database {
                         artifact.id
                     )));
                 }
-                let data = BASE64.decode(&artifact_export.data_base64).map_err(|error| {
-                    QdbError::InvalidExport(format!(
-                        "artifact '{}' has invalid base64 data: {error}",
-                        artifact.id
-                    ))
-                })?;
+                let data = BASE64
+                    .decode(&artifact_export.data_base64)
+                    .map_err(|error| {
+                        QdbError::InvalidExport(format!(
+                            "artifact '{}' has invalid base64 data: {error}",
+                            artifact.id
+                        ))
+                    })?;
                 if data.len() != artifact.size_bytes {
                     return Err(QdbError::InvalidExport(format!(
                         "artifact '{}' byte length does not match its metadata",
@@ -1374,7 +1376,9 @@ mod tests {
         assert_eq!(export.version, 1);
         assert_eq!(export.runs.len(), 1);
         assert_eq!(
-            BASE64.decode(&export.runs[0].artifacts[0].data_base64).unwrap(),
+            BASE64
+                .decode(&export.runs[0].artifacts[0].data_base64)
+                .unwrap(),
             bytes
         );
         let export_json = db.export_experiment_json(&experiment.id).await.unwrap();
