@@ -6,6 +6,8 @@
 
 use std::path::Path;
 
+use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
+
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -175,6 +177,35 @@ pub struct RunSnapshot {
     pub reports: Vec<ReportRecord>,
     /// Metadata only; retrieve bytes separately with artifact_data.
     pub artifacts: Vec<ArtifactRecord>,
+}
+
+/// Versioned, portable representation of one experiment and all its data.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ExperimentExport {
+    pub format: String,
+    pub version: u32,
+    pub exported_at: DateTime<Utc>,
+    pub experiment: Experiment,
+    /// Runs are newest first.
+    pub runs: Vec<RunExport>,
+}
+
+/// Portable representation of one run and its associated records.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct RunExport {
+    pub run: Run,
+    pub events: Vec<Event>,
+    pub results: Vec<ResultRecord>,
+    pub reports: Vec<ReportRecord>,
+    pub artifacts: Vec<ArtifactExport>,
+}
+
+/// Artifact metadata plus its base64-encoded original bytes.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ArtifactExport {
+    pub artifact: ArtifactRecord,
+    /// Standard RFC 4648 base64 without line breaks.
+    pub data_base64: String,
 }
 
 impl Database {
@@ -480,6 +511,49 @@ impl Database {
                 })
             })
             .collect::<std::result::Result<Vec<_>, QdbError>>()
+    }
+
+    /// Export an experiment as a versioned, JSON-compatible document.
+    ///
+    /// Unlike an ExperimentSnapshot, this includes artifact bytes encoded as
+    /// standard base64 so the export is self-contained and portable.
+    pub async fn export_experiment(&self, experiment_id: &str) -> Result<ExperimentExport> {
+        let snapshot = self.experiment_snapshot(experiment_id).await?;
+        let mut runs = Vec::with_capacity(snapshot.runs.len());
+
+        for run_snapshot in snapshot.runs {
+            let mut artifacts = Vec::with_capacity(run_snapshot.artifacts.len());
+            for artifact in run_snapshot.artifacts {
+                let data = self.artifact_data(&artifact.id).await?;
+                artifacts.push(ArtifactExport {
+                    artifact,
+                    data_base64: BASE64.encode(data),
+                });
+            }
+
+            runs.push(RunExport {
+                run: run_snapshot.run,
+                events: run_snapshot.events,
+                results: run_snapshot.results,
+                reports: run_snapshot.reports,
+                artifacts,
+            });
+        }
+
+        Ok(ExperimentExport {
+            format: "quosep.qdb.experiment".to_owned(),
+            version: 1,
+            exported_at: Utc::now(),
+            experiment: snapshot.experiment,
+            runs,
+        })
+    }
+
+    /// Export an experiment as pretty-printed JSON.
+    pub async fn export_experiment_json(&self, experiment_id: &str) -> Result<String> {
+        Ok(serde_json::to_string_pretty(
+            &self.export_experiment(experiment_id).await?,
+        )?)
     }
 
     /// Retrieve an experiment and all records belonging to its runs.
