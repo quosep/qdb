@@ -151,6 +151,22 @@ pub struct ArtifactRecord {
     pub created_at: DateTime<Utc>,
 }
 
+/// Result of checking the SQLite database and its applied migrations.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DatabaseHealth {
+    /// Highest successfully applied SQLx migration version.
+    pub schema_version: i64,
+    /// Messages returned by SQLite's integrity_check pragma.
+    /// A healthy database returns exactly ["ok"].
+    pub integrity_messages: Vec<String>,
+}
+
+impl DatabaseHealth {
+    pub fn is_ok(&self) -> bool {
+        self.integrity_messages.len() == 1 && self.integrity_messages[0] == "ok"
+    }
+}
+
 /// Integrity checks for an artifact's stored bytes and optional SHA-256 checksum.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ArtifactIntegrity {
@@ -233,6 +249,27 @@ impl Database {
     /// Close all pooled connections.
     pub async fn close(&self) {
         self.pool.close().await;
+    }
+
+    /// Check SQLite page/index integrity and report the current migration version.
+    ///
+    /// This runs SQLite's full integrity_check pragma, which may take time on
+    /// large databases. It does not modify stored records.
+    pub async fn health_check(&self) -> Result<DatabaseHealth> {
+        let integrity_messages: Vec<String> =
+            sqlx::query_scalar("PRAGMA integrity_check")
+                .fetch_all(&self.pool)
+                .await?;
+        let schema_version: i64 = sqlx::query_scalar(
+            "SELECT COALESCE(MAX(version), 0) FROM _sqlx_migrations WHERE success = 1",
+        )
+        .fetch_one(&self.pool)
+        .await?;
+
+        Ok(DatabaseHealth {
+            schema_version,
+            integrity_messages,
+        })
     }
 
     /// Create a research experiment.
@@ -1257,6 +1294,21 @@ fn artifact_from_row(row: &sqlx::sqlite::SqliteRow) -> Result<ArtifactRecord> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn reports_database_health_and_schema_version() {
+        let directory = tempfile::tempdir().unwrap();
+        let db = Database::connect(DatabaseConfig::sqlite(directory.path().join("health.db")))
+            .await
+            .unwrap();
+
+        let health = db.health_check().await.unwrap();
+        assert!(health.is_ok(), "{:?}", health.integrity_messages);
+        assert_eq!(health.schema_version, 2);
+        assert_eq!(health.integrity_messages, vec!["ok"]);
+
+        db.close().await;
+    }
 
     #[tokio::test]
     async fn persists_run_history_results_reports_and_artifacts() {
