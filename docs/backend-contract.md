@@ -98,9 +98,12 @@ and are regenerated during import, just as they are in SQLite.
 The PostgreSQL migration set is versioned independently but currently mirrors
 the logical two-step SQLite history: `0001_initial.sql` creates the core
 tables, and `0002_artifact_size.sql` adds and backfills artifact byte lengths.
-Before enabling PostgreSQL, add automated migration tests against a real
-PostgreSQL service and verify both a fresh install and an upgrade from version
-1. The SQL files are not yet wired into a runtime migrator or CI service.
+The CI workflow provisions PostgreSQL 16 and runs
+`tests/postgres_migrations.rs` against an isolated pair of schemas. The test
+checks a fresh install and an upgrade from version 1, including backfilling
+existing artifact byte lengths and enforcing the non-negative size constraint.
+It executes the checked-in SQL scripts directly; they are not yet wired into a
+runtime migrator, and this does not constitute a PostgreSQL runtime backend.
 
 ## Shared backend contract tests
 
