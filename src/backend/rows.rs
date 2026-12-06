@@ -30,9 +30,11 @@ pub(crate) fn run_from_row(row: &SqliteRow) -> Result<Run> {
         "completed" => RunStatus::Completed,
         "failed" => RunStatus::Failed,
         "cancelled" => RunStatus::Cancelled,
-        _ => return Err(QdbError::Database(sqlx::Error::Decode(Box::new(
-            std::io::Error::other("unknown run status"),
-        )))),
+        _ => {
+            return Err(QdbError::Database(sqlx::Error::Decode(Box::new(
+                std::io::Error::other("unknown run status"),
+            ))))
+        }
     };
     let completed_at: Option<String> = row.try_get("completed_at")?;
     Ok(Run {
