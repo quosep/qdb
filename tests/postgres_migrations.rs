@@ -62,7 +62,7 @@ async fn postgres_migrations_support_fresh_install_and_v1_upgrade() {
     .await
     .expect("inspect fresh schema");
     assert!(fresh_has_size, "fresh install must include artifact size");
-    fresh.close().await;
+    fresh.close().await.expect("close fresh-install connection");
 
     create_schema(&admin, "qdb_migration_upgrade").await;
     let mut upgrade = connect_schema(&url, "qdb_migration_upgrade").await;
@@ -106,7 +106,7 @@ async fn postgres_migrations_support_fresh_install_and_v1_upgrade() {
     .await
     .expect("inspect artifact size constraint");
     assert!(non_negative_constraint, "size_bytes must be constrained");
-    upgrade.close().await;
+    upgrade.close().await.expect("close upgrade connection");
 
     sqlx::query("DROP SCHEMA qdb_migration_fresh CASCADE")
         .execute(&admin)
