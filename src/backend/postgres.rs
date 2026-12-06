@@ -85,7 +85,7 @@ mod tests {
 
         let admin_options = PgConnectOptions::from_str(&url).expect("parse test URL");
         let schema = format!("qdb_runtime_{}", uuid::Uuid::new_v4().simple());
-        let admin = sqlx::PgConnection::connect_with(&admin_options)
+        let mut admin = sqlx::PgConnection::connect_with(&admin_options)
             .await
             .expect("connect PostgreSQL test service");
         admin
