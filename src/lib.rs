@@ -375,58 +375,12 @@ impl Database {
         name: &str,
         description: Option<&str>,
     ) -> Result<Experiment> {
-        let now = Utc::now();
-        let experiment = Experiment {
-            id: Uuid::new_v4().to_string(),
-            name: name.to_owned(),
-            description: description.map(str::to_owned),
-            metadata: Value::Object(Default::default()),
-            created_at: now,
-            updated_at: now,
-        };
-
-        sqlx::query(
-            "INSERT INTO experiments (id, name, description, metadata_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
-        )
-        .bind(&experiment.id)
-        .bind(&experiment.name)
-        .bind(&experiment.description)
-        .bind(serde_json::to_string(&experiment.metadata)?)
-        .bind(now.to_rfc3339())
-        .bind(now.to_rfc3339())
-        .execute(self.pool.pool())
-        .await?;
-
-        Ok(experiment)
+        self.pool.create_experiment(name, description).await
     }
 
     /// Create a new execution run under an existing experiment.
     pub async fn create_run(&self, experiment_id: &str, config: Option<&Value>) -> Result<Run> {
-        let now = Utc::now();
-        let config = config
-            .cloned()
-            .unwrap_or_else(|| Value::Object(Default::default()));
-        let run = Run {
-            id: Uuid::new_v4().to_string(),
-            experiment_id: experiment_id.to_owned(),
-            status: RunStatus::Running,
-            config: config.clone(),
-            started_at: now,
-            completed_at: None,
-        };
-
-        sqlx::query(
-            "INSERT INTO runs (id, experiment_id, status, config_json, started_at) VALUES (?, ?, ?, ?, ?)",
-        )
-        .bind(&run.id)
-        .bind(&run.experiment_id)
-        .bind(run.status.as_str())
-        .bind(serde_json::to_string(&config)?)
-        .bind(now.to_rfc3339())
-        .execute(self.pool.pool())
-        .await?;
-
-        Ok(run)
+        self.pool.create_run(experiment_id, config).await
     }
 
     /// Append an event to a run's ordered history.
@@ -991,27 +945,12 @@ impl Database {
 
     /// Retrieve an experiment by its identifier.
     pub async fn experiment(&self, experiment_id: &str) -> Result<Experiment> {
-        let row = sqlx::query(
-            "SELECT id, name, description, metadata_json, created_at, updated_at FROM experiments WHERE id = ?",
-        )
-        .bind(experiment_id)
-        .fetch_optional(self.pool.pool())
-        .await?
-        .ok_or_else(|| QdbError::ExperimentNotFound(experiment_id.to_owned()))?;
-        experiment_from_row(&row)
+        self.pool.experiment(experiment_id).await
     }
 
     /// List experiments in creation order, newest first.
     pub async fn experiments(&self, limit: u32, offset: u32) -> Result<Vec<Experiment>> {
-        let rows = sqlx::query(
-            "SELECT id, name, description, metadata_json, created_at, updated_at FROM experiments ORDER BY created_at DESC, id LIMIT ? OFFSET ?",
-        )
-        .bind(i64::from(limit.max(1)))
-        .bind(i64::from(offset))
-        .fetch_all(self.pool.pool())
-        .await?;
-
-        rows.iter().map(experiment_from_row).collect()
+        self.pool.experiments(limit, offset).await
     }
 
     /// Search experiments by a case-insensitive substring of their name.
@@ -1023,47 +962,17 @@ impl Database {
         limit: u32,
         offset: u32,
     ) -> Result<Vec<Experiment>> {
-        let escaped = name_query
-            .replace('!', "!!")
-            .replace('%', "!%")
-            .replace('_', "!_");
-        let pattern = format!("%{}%", escaped);
-        let rows = sqlx::query(
-            "SELECT id, name, description, metadata_json, created_at, updated_at FROM experiments WHERE name LIKE ? ESCAPE '!' COLLATE NOCASE ORDER BY created_at DESC, id LIMIT ? OFFSET ?",
-        )
-        .bind(pattern)
-        .bind(i64::from(limit.max(1)))
-        .bind(i64::from(offset))
-        .fetch_all(self.pool.pool())
-        .await?;
-
-        rows.iter().map(experiment_from_row).collect()
+        self.pool.search_experiments(name_query, limit, offset).await
     }
 
     /// Retrieve a run by its identifier.
     pub async fn run(&self, run_id: &str) -> Result<Run> {
-        let row = sqlx::query(
-            "SELECT id, experiment_id, status, config_json, started_at, completed_at FROM runs WHERE id = ?",
-        )
-        .bind(run_id)
-        .fetch_optional(self.pool.pool())
-        .await?
-        .ok_or_else(|| QdbError::RunNotFound(run_id.to_owned()))?;
-        run_from_row(&row)
+        self.pool.run(run_id).await
     }
 
     /// List runs belonging to an experiment, newest first.
     pub async fn runs(&self, experiment_id: &str, limit: u32, offset: u32) -> Result<Vec<Run>> {
-        let rows = sqlx::query(
-            "SELECT id, experiment_id, status, config_json, started_at, completed_at FROM runs WHERE experiment_id = ? ORDER BY started_at DESC, id LIMIT ? OFFSET ?",
-        )
-        .bind(experiment_id)
-        .bind(i64::from(limit.max(1)))
-        .bind(i64::from(offset))
-        .fetch_all(self.pool.pool())
-        .await?;
-
-        rows.iter().map(run_from_row).collect()
+        self.pool.runs(experiment_id, limit, offset).await
     }
 
     /// List runs for an experiment, optionally restricted to one status.
@@ -1076,31 +985,7 @@ impl Database {
         limit: u32,
         offset: u32,
     ) -> Result<Vec<Run>> {
-        let rows = match status {
-            Some(status) => {
-                sqlx::query(
-                    "SELECT id, experiment_id, status, config_json, started_at, completed_at FROM runs WHERE experiment_id = ? AND status = ? ORDER BY started_at DESC, id LIMIT ? OFFSET ?",
-                )
-                .bind(experiment_id)
-                .bind(status.as_str())
-                .bind(i64::from(limit.max(1)))
-                .bind(i64::from(offset))
-                .fetch_all(self.pool.pool())
-                .await?
-            }
-            None => {
-                sqlx::query(
-                    "SELECT id, experiment_id, status, config_json, started_at, completed_at FROM runs WHERE experiment_id = ? ORDER BY started_at DESC, id LIMIT ? OFFSET ?",
-                )
-                .bind(experiment_id)
-                .bind(i64::from(limit.max(1)))
-                .bind(i64::from(offset))
-                .fetch_all(self.pool.pool())
-                .await?
-            }
-        };
-
-        rows.iter().map(run_from_row).collect()
+        self.pool.runs_with_status(experiment_id, status, limit, offset).await
     }
 
     /// Retrieve all JSON results for a run, oldest first.
