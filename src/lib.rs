@@ -586,6 +586,62 @@ impl Database {
         rows.iter().map(report_from_row).collect()
     }
 
+    /// Search reports across all runs by optional schema ID and format.
+    ///
+    /// Results are newest first. Pass `None` for either filter to ignore it.
+    pub async fn search_reports(
+        &self,
+        schema_id: Option<&str>,
+        format: Option<&str>,
+        limit: u32,
+        offset: u32,
+    ) -> Result<Vec<ReportRecord>> {
+        let rows = match (schema_id, format) {
+            (Some(schema_id), Some(format)) => {
+                sqlx::query(
+                    "SELECT id, run_id, schema_id, schema_version, format, document_json, created_at FROM reports WHERE schema_id = ? AND format = ? ORDER BY created_at DESC, id LIMIT ? OFFSET ?",
+                )
+                .bind(schema_id)
+                .bind(format)
+                .bind(i64::from(limit.max(1)))
+                .bind(i64::from(offset))
+                .fetch_all(&self.pool)
+                .await?
+            }
+            (Some(schema_id), None) => {
+                sqlx::query(
+                    "SELECT id, run_id, schema_id, schema_version, format, document_json, created_at FROM reports WHERE schema_id = ? ORDER BY created_at DESC, id LIMIT ? OFFSET ?",
+                )
+                .bind(schema_id)
+                .bind(i64::from(limit.max(1)))
+                .bind(i64::from(offset))
+                .fetch_all(&self.pool)
+                .await?
+            }
+            (None, Some(format)) => {
+                sqlx::query(
+                    "SELECT id, run_id, schema_id, schema_version, format, document_json, created_at FROM reports WHERE format = ? ORDER BY created_at DESC, id LIMIT ? OFFSET ?",
+                )
+                .bind(format)
+                .bind(i64::from(limit.max(1)))
+                .bind(i64::from(offset))
+                .fetch_all(&self.pool)
+                .await?
+            }
+            (None, None) => {
+                sqlx::query(
+                    "SELECT id, run_id, schema_id, schema_version, format, document_json, created_at FROM reports ORDER BY created_at DESC, id LIMIT ? OFFSET ?",
+                )
+                .bind(i64::from(limit.max(1)))
+                .bind(i64::from(offset))
+                .fetch_all(&self.pool)
+                .await?
+            }
+        };
+
+        rows.iter().map(report_from_row).collect()
+    }
+
     /// List artifact metadata for a run without loading artifact bytes.
     pub async fn artifacts(&self, run_id: &str) -> Result<Vec<ArtifactRecord>> {
         let rows = sqlx::query(
@@ -740,6 +796,20 @@ mod tests {
         assert_eq!(db.runs(&experiment.id, 10, 0).await.unwrap().len(), 1);
         assert_eq!(db.results(&run.id).await.unwrap().len(), 1);
         assert_eq!(db.reports(&run.id).await.unwrap().len(), 1);
+        assert_eq!(
+            db.search_reports(Some("quosep.qreport"), Some("json"), 10, 0)
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(
+            db.search_reports(Some("other.schema"), None, 10, 0)
+                .await
+                .unwrap()
+                .len(),
+            0
+        );
         assert_eq!(
             db.artifacts(&run.id).await.unwrap()[0].size_bytes,
             bytes.len()
