@@ -368,6 +368,19 @@ impl Database {
         Ok(record)
     }
 
+    /// Store an artifact and calculate its canonical SHA-256 checksum.
+    pub async fn store_artifact_with_sha256(
+        &self,
+        run_id: &str,
+        name: &str,
+        media_type: &str,
+        data: &[u8],
+    ) -> Result<ArtifactRecord> {
+        let checksum = format!("sha256:{:x}", Sha256::digest(data));
+        self.store_artifact(run_id, name, media_type, Some(&checksum), data)
+            .await
+    }
+
     /// Mark a run as completed without changing its previously stored records.
     pub async fn complete_run(&self, run_id: &str) -> Result<()> {
         self.finish_run(run_id, RunStatus::Completed).await
@@ -876,13 +889,11 @@ mod tests {
             .unwrap();
 
         let bytes = b"artifact bytes";
-        let checksum = format!("sha256:{:x}", Sha256::digest(bytes));
         let artifact = db
-            .store_artifact(
+            .store_artifact_with_sha256(
                 &run.id,
                 "trace.bin",
                 "application/octet-stream",
-                Some(&checksum),
                 bytes,
             )
             .await
