@@ -1402,10 +1402,7 @@ mod tests {
             .experiment_snapshot(&experiment.id)
             .await
             .unwrap();
-        let original_snapshot = db
-            .experiment_snapshot(&experiment.id)
-            .await
-            .unwrap();
+        let original_snapshot = db.experiment_snapshot(&experiment.id).await.unwrap();
         assert_eq!(imported_snapshot, original_snapshot);
         assert_eq!(
             imported_db.artifact_data(&artifact.id).await.unwrap(),
