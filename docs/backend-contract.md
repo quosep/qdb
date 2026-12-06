@@ -99,11 +99,13 @@ The PostgreSQL migration set is versioned independently but currently mirrors
 the logical two-step SQLite history: `0001_initial.sql` creates the core
 tables, and `0002_artifact_size.sql` adds and backfills artifact byte lengths.
 The CI workflow provisions PostgreSQL 16 and runs
-`tests/postgres_migrations.rs` against an isolated pair of schemas. The test
-checks a fresh install and an upgrade from version 1, including backfilling
-existing artifact byte lengths and enforcing the non-negative size constraint.
-It executes the checked-in SQL scripts directly; they are not yet wired into a
-runtime migrator, and this does not constitute a PostgreSQL runtime backend.
+`tests/postgres_migrations.rs` against an isolated pair of schemas. The
+fresh-install test uses SQLx's runtime `Migrator` loaded from
+`migrations/postgres/` and verifies that migration versions 1 and 2 are
+recorded. The upgrade test separately starts from the version-one DDL and
+checks the version-two backfill and non-negative size constraint. This
+validates the fresh-install migration path, but does not yet constitute a
+PostgreSQL runtime database backend or CRUD support.
 
 ## Shared backend contract tests
 
