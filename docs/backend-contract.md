@@ -102,6 +102,20 @@ Before enabling PostgreSQL, add automated migration tests against a real
 PostgreSQL service and verify both a fresh install and an upgrade from version
 1. The SQL files are not yet wired into a runtime migrator or CI service.
 
+## Shared backend contract tests
+
+`tests/backend_contract.rs` exercises the public QDB API without reaching
+into the SQLite pool or issuing driver-specific SQL. It currently runs against
+SQLite through a small connection helper. When PostgreSQL support is added,
+extend the helper into a backend matrix and run these same assertions against
+each configured backend; keep backend-specific maintenance and backup tests
+outside this suite.
+
+The shared suite currently checks ordered event history, append-only result /
+report / artifact retrieval, run finalization behavior, artifact integrity,
+experiment queries and status filtering, and export/import round trips. Add
+new domain-level behavior here before implementing it in a second backend.
+
 ## PostgreSQL implementation acceptance criteria
 
 A PostgreSQL backend is ready only when:
