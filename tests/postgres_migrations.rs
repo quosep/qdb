@@ -52,7 +52,8 @@ async fn postgres_migrations_support_fresh_install_and_v1_upgrade() {
         .await
         .expect("apply initial migration");
     fresh
-        .execute(ARTIFACT_SIZE)
+        sqlx::raw_sql(ARTIFACT_SIZE)
+        .execute(&mut fresh)
         .await
         .expect("apply artifact-size migration");
     let fresh_has_size: bool = sqlx::query_scalar(
@@ -90,7 +91,8 @@ async fn postgres_migrations_support_fresh_install_and_v1_upgrade() {
         .await
         .expect("insert pre-upgrade artifact");
     upgrade
-        .execute(ARTIFACT_SIZE)
+        sqlx::raw_sql(ARTIFACT_SIZE)
+        .execute(&mut upgrade)
         .await
         .expect("apply version-two migration");
 
