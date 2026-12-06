@@ -154,6 +154,29 @@ pub struct ArtifactIntegrity {
     pub checksum_matches: Option<bool>,
 }
 
+/// A complete research-data view of one experiment.
+///
+/// Artifact metadata is included, but artifact bytes remain available through
+/// the artifact_data method so large binary payloads are not loaded eagerly.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ExperimentSnapshot {
+    pub experiment: Experiment,
+    /// Runs are ordered newest first.
+    pub runs: Vec<RunSnapshot>,
+}
+
+/// All persisted records associated with one run.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct RunSnapshot {
+    pub run: Run,
+    /// Events, results, reports, and artifacts are ordered oldest first.
+    pub events: Vec<Event>,
+    pub results: Vec<ResultRecord>,
+    pub reports: Vec<ReportRecord>,
+    /// Metadata only; retrieve bytes separately with artifact_data.
+    pub artifacts: Vec<ArtifactRecord>,
+}
+
 impl Database {
     /// Connect to SQLite and apply pending schema migrations.
     pub async fn connect(config: DatabaseConfig) -> Result<Self> {
@@ -457,6 +480,33 @@ impl Database {
                 })
             })
             .collect::<std::result::Result<Vec<_>, QdbError>>()
+    }
+
+    /// Retrieve an experiment and all records belonging to its runs.
+    ///
+    /// Runs are newest first; records within each run retain their normal
+    /// chronological ordering. Artifact bytes are not loaded. This convenience
+    /// method performs multiple reads and is not a transactionally consistent
+    /// point-in-time export when concurrent writers are active.
+    pub async fn experiment_snapshot(&self, experiment_id: &str) -> Result<ExperimentSnapshot> {
+        let experiment = self.experiment(experiment_id).await?;
+        let runs = self.runs(experiment_id, u32::MAX, 0).await?;
+        let mut run_snapshots = Vec::with_capacity(runs.len());
+
+        for run in runs {
+            run_snapshots.push(RunSnapshot {
+                events: self.events(&run.id).await?,
+                results: self.results(&run.id).await?,
+                reports: self.reports(&run.id).await?,
+                artifacts: self.artifacts(&run.id).await?,
+                run,
+            });
+        }
+
+        Ok(ExperimentSnapshot {
+            experiment,
+            runs: run_snapshots,
+        })
     }
 
     /// Retrieve an experiment by its identifier.
