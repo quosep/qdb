@@ -708,9 +708,9 @@ impl Database {
             let mut artifacts = Vec::with_capacity(run_snapshot.artifacts.len());
             for artifact in run_snapshot.artifacts {
                 let data: Vec<u8> = sqlx::query_scalar("SELECT data FROM artifacts WHERE id = ?")
-                .bind(&artifact.id)
-                .fetch_one(&mut *tx)
-                .await?;
+                    .bind(&artifact.id)
+                    .fetch_one(&mut *tx)
+                    .await?;
                 artifacts.push(ArtifactExport {
                     artifact,
                     data_base64: BASE64.encode(data),
