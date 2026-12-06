@@ -15,10 +15,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use sqlx::{
-    sqlite::{SqliteConnectOptions, SqlitePoolOptions},
-    Sqlite, Transaction,
-};
+use sqlx::{Sqlite, Transaction};
 use uuid::Uuid;
 
 pub use sqlx::Error as SqlxError;
@@ -328,69 +325,19 @@ impl Database {
             QdbError::InvalidBackup(format!("cannot resolve {}: {error}", source.display()))
         })?;
 
-        let validation_options = SqliteConnectOptions::new()
-            .filename(&source)
-            .read_only(true)
-            .foreign_keys(true);
-        let validation_pool = SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect_with(validation_options)
+        let schema_version = SqliteBackend::validate_backup(&source)
             .await
-            .map_err(|error| QdbError::InvalidBackup(error.to_string()))?;
-
-        let integrity_messages: Vec<String> = sqlx::query_scalar("PRAGMA integrity_check")
-            .fetch_all(&validation_pool)
-            .await
-            .map_err(|error| QdbError::InvalidBackup(error.to_string()))?;
-        if integrity_messages != ["ok"] {
-            validation_pool.close().await;
-            return Err(QdbError::InvalidBackup(format!(
-                "SQLite integrity check failed: {}",
-                integrity_messages.join("; ")
-            )));
-        }
-
-        let schema_version: i64 = sqlx::query_scalar(
-            "SELECT COALESCE(MAX(version), 0) FROM _sqlx_migrations WHERE success = 1",
-        )
-        .fetch_one(&validation_pool)
-        .await
-        .map_err(|error| {
-            QdbError::InvalidBackup(format!("missing QDB migration metadata: {error}"))
-        })?;
-        validation_pool.close().await;
-
-        let expected_schema_version = sqlx::migrate!("./migrations")
-            .iter()
-            .last()
-            .map(|migration| migration.version)
-            .unwrap_or(0);
+            .map_err(QdbError::InvalidBackup)?;
+        let expected_schema_version = SqliteBackend::latest_schema_version();
         if schema_version != expected_schema_version {
             return Err(QdbError::InvalidBackup(format!(
                 "schema version {schema_version} does not match required version {expected_schema_version}"
             )));
         }
 
-        let source_options = SqliteConnectOptions::new()
-            .filename(&source)
-            .create_if_missing(false)
-            .foreign_keys(true);
-        let source_pool = match SqlitePoolOptions::new()
-            .max_connections(1)
-            .connect_with(source_options)
+        SqliteBackend::restore_backup(&source, destination)
             .await
-        {
-            Ok(pool) => pool,
-            Err(error) => return Err(QdbError::InvalidBackup(error.to_string())),
-        };
-
-        let destination_string = destination.to_string_lossy().into_owned();
-        let restore_result = sqlx::query("VACUUM INTO ?")
-            .bind(destination_string)
-            .execute(&source_pool)
-            .await;
-        source_pool.close().await;
-        restore_result?;
+            .map_err(|error| QdbError::InvalidBackup(error.to_string()))?;
 
         let restored = match Self::connect(DatabaseConfig::sqlite(destination)).await {
             Ok(database) => database,
