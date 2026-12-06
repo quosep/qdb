@@ -79,6 +79,9 @@ checkpointing, and snapshot creation are implemented by the internal
 API delegates these maintenance operations to that adapter while retaining
 QDB-level validation and error types.
 
+Backup validation, schema-version checks, and the SQLite `VACUUM INTO` restore
+operation are also handled by the SQLite adapter.
+
 This is an incremental internal boundary, not yet a pluggable multi-backend
 interface: CRUD queries, row decoding, transactions, and backup restoration
 still contain SQLite-specific implementation details. PostgreSQL support will
