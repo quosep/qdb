@@ -1036,6 +1036,23 @@ mod tests {
         assert_eq!(events[0].event_type, "execution.started");
         assert_eq!(events[1].event_type, "run.completed");
         assert_eq!(db.run(&run.id).await.unwrap().status, RunStatus::Completed);
+
+        let snapshot = db.experiment_snapshot(&experiment.id).await.unwrap();
+        assert_eq!(snapshot.experiment.id, experiment.id);
+        assert_eq!(snapshot.runs.len(), 1);
+        let run_snapshot = &snapshot.runs[0];
+        assert_eq!(run_snapshot.run.id, run.id);
+        assert_eq!(run_snapshot.events.len(), 2);
+        assert_eq!(run_snapshot.results[0].name, "measurement");
+        assert_eq!(run_snapshot.reports[0].schema_id, "quosep.qreport");
+        assert_eq!(run_snapshot.artifacts[0].id, artifact.id);
+        assert_eq!(run_snapshot.artifacts[0].size_bytes, bytes.len());
+
+        let missing_snapshot = db.experiment_snapshot("missing-experiment").await;
+        assert!(matches!(
+            missing_snapshot,
+            Err(QdbError::ExperimentNotFound(_))
+        ));
         db.close().await;
     }
 }
