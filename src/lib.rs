@@ -401,8 +401,8 @@ impl Database {
         checksum: Option<&str>,
         data: &[u8],
     ) -> Result<ArtifactRecord> {
-        let size_bytes = i64::try_from(data.len())
-            .map_err(|_| QdbError::ArtifactTooLarge(data.len()))?;
+        let size_bytes =
+            i64::try_from(data.len()).map_err(|_| QdbError::ArtifactTooLarge(data.len()))?;
         let record = ArtifactRecord {
             id: Uuid::new_v4().to_string(),
             run_id: run_id.to_owned(),
