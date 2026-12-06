@@ -1,0 +1,119 @@
+//! PostgreSQL DDL migration tests.
+//!
+//! These tests are enabled in CI through QDB_TEST_POSTGRES_URL. They use
+//! isolated schemas so they never modify the database's public schema.
+
+use std::str::FromStr;
+
+use sqlx::{
+    postgres::{PgConnectOptions, PgConnection, PgPoolOptions},
+    Connection, Executor, PgPool,
+};
+
+const INITIAL: &str = include_str!("../migrations/postgres/0001_initial.sql");
+const ARTIFACT_SIZE: &str = include_str!("../migrations/postgres/0002_artifact_size.sql");
+
+async fn create_schema(pool: &PgPool, schema: &str) {
+    sqlx::query(&format!("DROP SCHEMA IF EXISTS {schema} CASCADE"))
+        .execute(pool)
+        .await
+        .expect("drop prior test schema");
+    sqlx::query(&format!("CREATE SCHEMA {schema}"))
+        .execute(pool)
+        .await
+        .expect("create test schema");
+}
+
+async fn connect_schema(url: &str, schema: &str) -> PgConnection {
+    let options = PgConnectOptions::from_str(url)
+        .expect("parse PostgreSQL test URL")
+        .options([("search_path", schema)]);
+    PgConnection::connect_with(&options)
+        .await
+        .expect("connect to isolated PostgreSQL schema")
+}
+
+#[tokio::test]
+async fn postgres_migrations_support_fresh_install_and_v1_upgrade() {
+    let Ok(url) = std::env::var("QDB_TEST_POSTGRES_URL") else {
+        // Local SQLite-only development does not require a PostgreSQL server.
+        return;
+    };
+    let admin = PgPoolOptions::new()
+        .max_connections(1)
+        .connect(&url)
+        .await
+        .expect("connect PostgreSQL migration test service");
+
+    create_schema(&admin, "qdb_migration_fresh").await;
+    let mut fresh = connect_schema(&url, "qdb_migration_fresh").await;
+    fresh.execute(INITIAL).await.expect("apply initial migration");
+    fresh
+        .execute(ARTIFACT_SIZE)
+        .await
+        .expect("apply artifact-size migration");
+    let fresh_has_size: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'artifacts' AND column_name = 'size_bytes')",
+    )
+    .fetch_one(&mut fresh)
+    .await
+    .expect("inspect fresh schema");
+    assert!(fresh_has_size, "fresh install must include artifact size");
+    fresh.close().await;
+
+    create_schema(&admin, "qdb_migration_upgrade").await;
+    let mut upgrade = connect_schema(&url, "qdb_migration_upgrade").await;
+    upgrade
+        .execute(INITIAL)
+        .await
+        .expect("apply version-one schema");
+    upgrade
+        .execute(
+            "INSERT INTO experiments (id, name, metadata_json, created_at, updated_at) VALUES ('exp', 'upgrade', '{}'::jsonb, NOW(), NOW())",
+        )
+        .await
+        .expect("insert upgrade fixture experiment");
+    upgrade
+        .execute(
+            "INSERT INTO runs (id, experiment_id, status, config_json, started_at) VALUES ('run', 'exp', 'completed', '{}'::jsonb, NOW())",
+        )
+        .await
+        .expect("insert upgrade fixture run");
+    upgrade
+        .execute(
+            "INSERT INTO artifacts (id, run_id, name, media_type, data, created_at) VALUES ('artifact', 'run', 'fixture', 'application/octet-stream', decode('01020304', 'hex'), NOW())",
+        )
+        .await
+        .expect("insert pre-upgrade artifact");
+    upgrade
+        .execute(ARTIFACT_SIZE)
+        .await
+        .expect("apply version-two migration");
+
+    let size: i64 = sqlx::query_scalar(
+        "SELECT size_bytes FROM artifacts WHERE id = 'artifact'",
+    )
+    .fetch_one(&mut upgrade)
+    .await
+    .expect("read backfilled artifact size");
+    assert_eq!(size, 4, "upgrade must backfill existing artifact bytes");
+
+    let non_negative_constraint: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM information_schema.check_constraints WHERE constraint_schema = current_schema() AND constraint_name LIKE '%size_bytes%')",
+    )
+    .fetch_one(&mut upgrade)
+    .await
+    .expect("inspect artifact size constraint");
+    assert!(non_negative_constraint, "size_bytes must be constrained");
+    upgrade.close().await;
+
+    sqlx::query("DROP SCHEMA qdb_migration_fresh CASCADE")
+        .execute(&admin)
+        .await
+        .expect("clean fresh schema");
+    sqlx::query("DROP SCHEMA qdb_migration_upgrade CASCADE")
+        .execute(&admin)
+        .await
+        .expect("clean upgrade schema");
+    admin.close().await;
+}
