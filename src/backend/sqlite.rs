@@ -35,9 +35,7 @@ impl SqliteBackend {
         &self.pool
     }
 
-    pub(crate) async fn begin(
-        &self,
-    ) -> sqlx::Result<sqlx::Transaction<'_, sqlx::Sqlite>> {
+    pub(crate) async fn begin(&self) -> sqlx::Result<sqlx::Transaction<'_, sqlx::Sqlite>> {
         self.pool.begin().await
     }
 
