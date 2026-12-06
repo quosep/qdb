@@ -469,7 +469,10 @@ impl Database {
         limit: u32,
         offset: u32,
     ) -> Result<Vec<Experiment>> {
-        let escaped = name_query.replace('!', "!!").replace('%', "!%").replace('_', "!_");
+        let escaped = name_query
+            .replace('!', "!!")
+            .replace('%', "!%")
+            .replace('_', "!_");
         let pattern = format!("%{}%", escaped);
         let rows = sqlx::query(
             "SELECT id, name, description, metadata_json, created_at, updated_at FROM experiments WHERE name LIKE ? ESCAPE '!' COLLATE NOCASE ORDER BY created_at DESC, id LIMIT ? OFFSET ?",
