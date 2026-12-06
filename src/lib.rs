@@ -400,24 +400,7 @@ impl Database {
         name: &str,
         payload: &Value,
     ) -> Result<ResultRecord> {
-        let record = ResultRecord {
-            id: Uuid::new_v4().to_string(),
-            run_id: run_id.to_owned(),
-            name: name.to_owned(),
-            payload: payload.clone(),
-            created_at: Utc::now(),
-        };
-        sqlx::query(
-            "INSERT INTO results (id, run_id, name, payload_json, created_at) VALUES (?, ?, ?, ?, ?)",
-        )
-        .bind(&record.id)
-        .bind(run_id)
-        .bind(name)
-        .bind(serde_json::to_string(payload)?)
-        .bind(record.created_at.to_rfc3339())
-        .execute(self.pool.pool())
-        .await?;
-        Ok(record)
+        self.pool.store_result(run_id, name, payload).await
     }
 
     /// Store a QReport document without interpreting or rendering it.
@@ -429,28 +412,9 @@ impl Database {
         format: &str,
         document: &Value,
     ) -> Result<ReportRecord> {
-        let record = ReportRecord {
-            id: Uuid::new_v4().to_string(),
-            run_id: run_id.to_owned(),
-            schema_id: schema_id.to_owned(),
-            schema_version,
-            format: format.to_owned(),
-            document: document.clone(),
-            created_at: Utc::now(),
-        };
-        sqlx::query(
-            "INSERT INTO reports (id, run_id, schema_id, schema_version, format, document_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-        )
-        .bind(&record.id)
-        .bind(run_id)
-        .bind(schema_id)
-        .bind(i64::from(schema_version))
-        .bind(format)
-        .bind(serde_json::to_string(document)?)
-        .bind(record.created_at.to_rfc3339())
-        .execute(self.pool.pool())
-        .await?;
-        Ok(record)
+        self.pool
+            .store_report(run_id, schema_id, schema_version, format, document)
+            .await
     }
 
     /// Store an opaque artifact payload and return its metadata.
@@ -462,31 +426,9 @@ impl Database {
         checksum: Option<&str>,
         data: &[u8],
     ) -> Result<ArtifactRecord> {
-        let size_bytes =
-            i64::try_from(data.len()).map_err(|_| QdbError::ArtifactTooLarge(data.len()))?;
-        let record = ArtifactRecord {
-            id: Uuid::new_v4().to_string(),
-            run_id: run_id.to_owned(),
-            name: name.to_owned(),
-            media_type: media_type.to_owned(),
-            checksum: checksum.map(str::to_owned),
-            size_bytes: data.len(),
-            created_at: Utc::now(),
-        };
-        sqlx::query(
-            "INSERT INTO artifacts (id, run_id, name, media_type, checksum, data, size_bytes, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-        )
-        .bind(&record.id)
-        .bind(run_id)
-        .bind(name)
-        .bind(media_type)
-        .bind(&record.checksum)
-        .bind(data)
-        .bind(size_bytes)
-        .bind(record.created_at.to_rfc3339())
-        .execute(self.pool.pool())
-        .await?;
-        Ok(record)
+        self.pool
+            .store_artifact(run_id, name, media_type, checksum, data)
+            .await
     }
 
     /// Store an artifact and calculate its canonical SHA-256 checksum.
@@ -908,39 +850,17 @@ impl Database {
 
     /// Retrieve all JSON results for a run, oldest first.
     pub async fn results(&self, run_id: &str) -> Result<Vec<ResultRecord>> {
-        let rows = sqlx::query(
-            "SELECT id, run_id, name, payload_json, created_at FROM results WHERE run_id = ? ORDER BY created_at, id",
-        )
-        .bind(run_id)
-        .fetch_all(self.pool.pool())
-        .await?;
-
-        rows.iter().map(result_from_row).collect()
+        self.pool.results(run_id).await
     }
 
     /// Retrieve result records with an exact name match, oldest first.
     pub async fn results_named(&self, run_id: &str, name: &str) -> Result<Vec<ResultRecord>> {
-        let rows = sqlx::query(
-            "SELECT id, run_id, name, payload_json, created_at FROM results WHERE run_id = ? AND name = ? ORDER BY created_at, id",
-        )
-        .bind(run_id)
-        .bind(name)
-        .fetch_all(self.pool.pool())
-        .await?;
-
-        rows.iter().map(result_from_row).collect()
+        self.pool.results_named(run_id, name).await
     }
 
     /// Retrieve all report documents for a run, oldest first.
     pub async fn reports(&self, run_id: &str) -> Result<Vec<ReportRecord>> {
-        let rows = sqlx::query(
-            "SELECT id, run_id, schema_id, schema_version, format, document_json, created_at FROM reports WHERE run_id = ? ORDER BY created_at, id",
-        )
-        .bind(run_id)
-        .fetch_all(self.pool.pool())
-        .await?;
-
-        rows.iter().map(report_from_row).collect()
+        self.pool.reports(run_id).await
     }
 
     /// Search reports across all runs by optional schema ID and format.
@@ -953,62 +873,14 @@ impl Database {
         limit: u32,
         offset: u32,
     ) -> Result<Vec<ReportRecord>> {
-        let rows = match (schema_id, format) {
-            (Some(schema_id), Some(format)) => {
-                sqlx::query(
-                    "SELECT id, run_id, schema_id, schema_version, format, document_json, created_at FROM reports WHERE schema_id = ? AND format = ? ORDER BY created_at DESC, id LIMIT ? OFFSET ?",
-                )
-                .bind(schema_id)
-                .bind(format)
-                .bind(i64::from(limit.max(1)))
-                .bind(i64::from(offset))
-                .fetch_all(self.pool.pool())
-                .await?
-            }
-            (Some(schema_id), None) => {
-                sqlx::query(
-                    "SELECT id, run_id, schema_id, schema_version, format, document_json, created_at FROM reports WHERE schema_id = ? ORDER BY created_at DESC, id LIMIT ? OFFSET ?",
-                )
-                .bind(schema_id)
-                .bind(i64::from(limit.max(1)))
-                .bind(i64::from(offset))
-                .fetch_all(self.pool.pool())
-                .await?
-            }
-            (None, Some(format)) => {
-                sqlx::query(
-                    "SELECT id, run_id, schema_id, schema_version, format, document_json, created_at FROM reports WHERE format = ? ORDER BY created_at DESC, id LIMIT ? OFFSET ?",
-                )
-                .bind(format)
-                .bind(i64::from(limit.max(1)))
-                .bind(i64::from(offset))
-                .fetch_all(self.pool.pool())
-                .await?
-            }
-            (None, None) => {
-                sqlx::query(
-                    "SELECT id, run_id, schema_id, schema_version, format, document_json, created_at FROM reports ORDER BY created_at DESC, id LIMIT ? OFFSET ?",
-                )
-                .bind(i64::from(limit.max(1)))
-                .bind(i64::from(offset))
-                .fetch_all(self.pool.pool())
-                .await?
-            }
-        };
-
-        rows.iter().map(report_from_row).collect()
+        self.pool
+            .search_reports(schema_id, format, limit, offset)
+            .await
     }
 
     /// List artifact metadata for a run without loading artifact bytes.
     pub async fn artifacts(&self, run_id: &str) -> Result<Vec<ArtifactRecord>> {
-        let rows = sqlx::query(
-            "SELECT id, run_id, name, media_type, checksum, size_bytes, created_at FROM artifacts WHERE run_id = ? ORDER BY created_at, id",
-        )
-        .bind(run_id)
-        .fetch_all(self.pool.pool())
-        .await?;
-
-        rows.iter().map(artifact_from_row).collect()
+        self.pool.artifacts(run_id).await
     }
 
     /// Search artifact metadata across all runs.
@@ -1022,56 +894,9 @@ impl Database {
         limit: u32,
         offset: u32,
     ) -> Result<Vec<ArtifactRecord>> {
-        let escaped = name_query.map(|query| {
-            query
-                .replace('!', "!!")
-                .replace('%', "!%")
-                .replace('_', "!_")
-        });
-        let pattern = escaped.map(|query| format!("%{query}%"));
-        let rows = match (pattern, media_type) {
-            (Some(pattern), Some(media_type)) => {
-                sqlx::query(
-                    "SELECT id, run_id, name, media_type, checksum, size_bytes, created_at FROM artifacts WHERE name LIKE ? ESCAPE '!' COLLATE NOCASE AND media_type = ? ORDER BY created_at DESC, id LIMIT ? OFFSET ?",
-                )
-                .bind(pattern)
-                .bind(media_type)
-                .bind(i64::from(limit.max(1)))
-                .bind(i64::from(offset))
-                .fetch_all(self.pool.pool())
-                .await?
-            }
-            (Some(pattern), None) => {
-                sqlx::query(
-                    "SELECT id, run_id, name, media_type, checksum, size_bytes, created_at FROM artifacts WHERE name LIKE ? ESCAPE '!' COLLATE NOCASE ORDER BY created_at DESC, id LIMIT ? OFFSET ?",
-                )
-                .bind(pattern)
-                .bind(i64::from(limit.max(1)))
-                .bind(i64::from(offset))
-                .fetch_all(self.pool.pool())
-                .await?
-            }
-            (None, Some(media_type)) => {
-                sqlx::query(
-                    "SELECT id, run_id, name, media_type, checksum, size_bytes, created_at FROM artifacts WHERE media_type = ? ORDER BY created_at DESC, id LIMIT ? OFFSET ?",
-                )
-                .bind(media_type)
-                .bind(i64::from(limit.max(1)))
-                .bind(i64::from(offset))
-                .fetch_all(self.pool.pool())
-                .await?
-            }
-            (None, None) => {                sqlx::query(
-                    "SELECT id, run_id, name, media_type, checksum, size_bytes, created_at FROM artifacts ORDER BY created_at DESC, id LIMIT ? OFFSET ?",
-                )
-                .bind(i64::from(limit.max(1)))
-                .bind(i64::from(offset))
-                .fetch_all(self.pool.pool())
-                .await?
-            }
-        };
-
-        rows.iter().map(artifact_from_row).collect()
+        self.pool
+            .search_artifacts(name_query, media_type, limit, offset)
+            .await
     }
 
     /// Check an artifact's byte length and, when available, its SHA-256 checksum.
@@ -1079,23 +904,7 @@ impl Database {
     /// Checksums use the canonical `sha256:<lowercase-hex>` representation.
     /// A missing or non-SHA-256 checksum is reported as `None`, not as a failure.
     pub async fn verify_artifact(&self, artifact_id: &str) -> Result<ArtifactIntegrity> {
-        let row = sqlx::query("SELECT checksum, size_bytes, data FROM artifacts WHERE id = ?")
-            .bind(artifact_id)
-            .fetch_one(self.pool.pool())
-            .await?;
-        let checksum: Option<String> = sqlx::Row::try_get(&row, "checksum")?;
-        let stored_size: i64 = sqlx::Row::try_get(&row, "size_bytes")?;
-        let data: Vec<u8> = sqlx::Row::try_get(&row, "data")?;
-        let checksum_matches = checksum
-            .as_deref()
-            .and_then(|value| value.strip_prefix("sha256:"))
-            .map(|expected| format!("{:x}", Sha256::digest(&data)) == expected);
-
-        Ok(ArtifactIntegrity {
-            artifact_id: artifact_id.to_owned(),
-            size_matches: usize::try_from(stored_size).ok() == Some(data.len()),
-            checksum_matches,
-        })
+        self.pool.verify_artifact(artifact_id).await
     }
     /// Mark a running run as cancelled.
     pub async fn cancel_run(&self, run_id: &str) -> Result<()> {
@@ -1104,11 +913,7 @@ impl Database {
 
     /// Retrieve the JSON payload of a stored artifact.
     pub async fn artifact_data(&self, artifact_id: &str) -> Result<Vec<u8>> {
-        let row = sqlx::query("SELECT data FROM artifacts WHERE id = ?")
-            .bind(artifact_id)
-            .fetch_one(self.pool.pool())
-            .await?;
-        Ok(sqlx::Row::try_get(&row, "data")?)
+        self.pool.artifact_data(artifact_id).await
     }
 }
 
