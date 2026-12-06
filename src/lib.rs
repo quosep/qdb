@@ -435,7 +435,8 @@ impl Database {
     }
 
     /// Store a QReport document without interpreting or rendering it.
-    pub async fn store_report(        &self,
+    pub async fn store_report(
+        &self,
         run_id: &str,
         schema_id: &str,
         schema_version: u32,
@@ -834,7 +835,8 @@ impl Database {
     }
 
     async fn load_experiment_snapshot(
-        tx: &mut Transaction<'_, Sqlite>,        experiment_id: &str,
+        tx: &mut Transaction<'_, Sqlite>,
+        experiment_id: &str,
     ) -> Result<ExperimentSnapshot> {
         let experiment_row = sqlx::query(
             "SELECT id, name, description, metadata_json, created_at, updated_at FROM experiments WHERE id = ?",
@@ -1362,7 +1364,9 @@ mod tests {
             .unwrap();
         let restored_experiment = backup.experiment(&experiment.id).await.unwrap();
         assert_eq!(restored_experiment, experiment);
-        assert_eq!(backup.results(&run.id).await.unwrap()[0].payload["value"], 42);
+        assert_eq!(backup.results(&run.id).await.unwrap()[0].payload["value"],
+            42
+        );
         let artifact = backup.artifacts(&run.id).await.unwrap().remove(0);
         assert_eq!(
             backup.artifact_data(&artifact.id).await.unwrap(),
@@ -1597,7 +1601,6 @@ mod tests {
         invalid_export.runs[0].artifacts[0].data_base64 = BASE64.encode(b"tampered");
         assert!(matches!(
             invalid_db.import_experiment(&invalid_export).await,
-
             Err(QdbError::InvalidExport(_))
         ));
         assert!(matches!(
