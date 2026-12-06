@@ -25,8 +25,12 @@ pub enum QdbError {
     Migration(#[from] sqlx::migrate::MigrateError),
     #[error("JSON serialization error: {0}")]
     Json(#[from] serde_json::Error),
+    #[error("experiment not found: {0}")]
+    ExperimentNotFound(String),
     #[error("run not found: {0}")]
     RunNotFound(String),
+    #[error("run is not in the running state: {0}")]
+    RunNotRunning(String),
 }
 
 pub type Result<T> = std::result::Result<T, QdbError>;
@@ -374,7 +378,15 @@ impl Database {
         .await?;
 
         if result.rows_affected() == 0 {
-            return Err(QdbError::RunNotFound(run_id.to_owned()));
+            let exists: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM runs WHERE id = ?")
+                .bind(run_id)
+                .fetch_one(&self.pool)
+                .await?;
+            return if exists == 0 {
+                Err(QdbError::RunNotFound(run_id.to_owned()))
+            } else {
+                Err(QdbError::RunNotRunning(run_id.to_owned()))
+            };
         }
         Ok(())
     }
@@ -406,6 +418,103 @@ impl Database {
             .collect::<std::result::Result<Vec<_>, QdbError>>()
     }
 
+    /// Retrieve an experiment by its identifier.
+    pub async fn experiment(&self, experiment_id: &str) -> Result<Experiment> {
+        let row = sqlx::query(
+            "SELECT id, name, description, metadata_json, created_at, updated_at FROM experiments WHERE id = ?",
+        )
+        .bind(experiment_id)
+        .fetch_optional(&self.pool)
+        .await?
+        .ok_or_else(|| QdbError::ExperimentNotFound(experiment_id.to_owned()))?;
+        experiment_from_row(&row)
+    }
+
+    /// List experiments in creation order, newest first.
+    pub async fn experiments(&self, limit: u32, offset: u32) -> Result<Vec<Experiment>> {
+        let rows = sqlx::query(
+            "SELECT id, name, description, metadata_json, created_at, updated_at FROM experiments ORDER BY created_at DESC, id LIMIT ? OFFSET ?",
+        )
+        .bind(i64::from(limit.max(1)))
+        .bind(i64::from(offset))
+        .fetch_all(&self.pool)
+        .await?;
+
+        rows.iter().map(experiment_from_row).collect()
+    }
+
+    /// Retrieve a run by its identifier.
+    pub async fn run(&self, run_id: &str) -> Result<Run> {
+        let row = sqlx::query(
+            "SELECT id, experiment_id, status, config_json, started_at, completed_at FROM runs WHERE id = ?",
+        )
+        .bind(run_id)
+        .fetch_optional(&self.pool)
+        .await?
+        .ok_or_else(|| QdbError::RunNotFound(run_id.to_owned()))?;
+        run_from_row(&row)
+    }
+
+    /// List runs belonging to an experiment, newest first.
+    pub async fn runs(
+        &self,
+        experiment_id: &str,
+        limit: u32,
+        offset: u32,
+    ) -> Result<Vec<Run>> {
+        let rows = sqlx::query(
+            "SELECT id, experiment_id, status, config_json, started_at, completed_at FROM runs WHERE experiment_id = ? ORDER BY started_at DESC, id LIMIT ? OFFSET ?",
+        )
+        .bind(experiment_id)
+        .bind(i64::from(limit.max(1)))
+        .bind(i64::from(offset))
+        .fetch_all(&self.pool)
+        .await?;
+
+        rows.iter().map(run_from_row).collect()
+    }
+
+    /// Retrieve all JSON results for a run, oldest first.
+    pub async fn results(&self, run_id: &str) -> Result<Vec<ResultRecord>> {
+        let rows = sqlx::query(
+            "SELECT id, run_id, name, payload_json, created_at FROM results WHERE run_id = ? ORDER BY created_at, id",
+        )
+        .bind(run_id)
+        .fetch_all(&self.pool)
+        .await?;
+
+        rows.iter().map(result_from_row).collect()
+    }
+
+    /// Retrieve all report documents for a run, oldest first.
+    pub async fn reports(&self, run_id: &str) -> Result<Vec<ReportRecord>> {
+        let rows = sqlx::query(
+            "SELECT id, run_id, schema_id, schema_version, format, document_json, created_at FROM reports WHERE run_id = ? ORDER BY created_at, id",
+        )
+        .bind(run_id)
+        .fetch_all(&self.pool)
+        .await?;
+
+        rows.iter().map(report_from_row).collect()
+    }
+
+    /// List artifact metadata for a run without loading artifact bytes.
+    pub async fn artifacts(&self, run_id: &str) -> Result<Vec<ArtifactRecord>> {
+        let rows = sqlx::query(
+            "SELECT id, run_id, name, media_type, checksum, length(data) AS size_bytes, created_at FROM artifacts WHERE run_id = ? ORDER BY created_at, id",
+        )
+        .bind(run_id)
+        .fetch_all(&self.pool)
+        .await?;
+
+        rows.iter().map(artifact_from_row).collect()
+    }
+
+    /// Mark a running run as cancelled.
+    pub async fn cancel_run(&self, run_id: &str) -> Result<()> {
+        self.finish_run(run_id, RunStatus::Cancelled).await
+    }
+
     /// Retrieve the JSON payload of a stored artifact.
     pub async fn artifact_data(&self, artifact_id: &str) -> Result<Vec<u8>> {
         let row = sqlx::query("SELECT data FROM artifacts WHERE id = ?")
@@ -414,6 +523,78 @@ impl Database {
             .await?;
         Ok(sqlx::Row::try_get(&row, "data")?)
     }
+}
+
+
+fn parse_timestamp(value: &str) -> Result<DateTime<Utc>> {
+    Ok(DateTime::parse_from_rfc3339(value)
+        .map_err(|error| sqlx::Error::Decode(Box::new(error)))?
+        .with_timezone(&Utc))
+}
+
+fn experiment_from_row(row: &sqlx::sqlite::SqliteRow) -> Result<Experiment> {
+    Ok(Experiment {
+        id: sqlx::Row::try_get(row, "id")?,
+        name: sqlx::Row::try_get(row, "name")?,
+        description: sqlx::Row::try_get(row, "description")?,
+        metadata: serde_json::from_str(&sqlx::Row::try_get::<String, _>(row, "metadata_json")?)?,
+        created_at: parse_timestamp(&sqlx::Row::try_get::<String, _>(row, "created_at")?)?,
+        updated_at: parse_timestamp(&sqlx::Row::try_get::<String, _>(row, "updated_at")?)?,
+    })
+}
+
+fn run_from_row(row: &sqlx::sqlite::SqliteRow) -> Result<Run> {
+    let status: String = sqlx::Row::try_get(row, "status")?;
+    let status = match status.as_str() {
+        "running" => RunStatus::Running,
+        "completed" => RunStatus::Completed,
+        "failed" => RunStatus::Failed,
+        "cancelled" => RunStatus::Cancelled,
+        _ => return Err(QdbError::Database(sqlx::Error::Decode("unknown run status".into()))),
+    };
+    let completed_at: Option<String> = sqlx::Row::try_get(row, "completed_at")?;
+    Ok(Run {
+        id: sqlx::Row::try_get(row, "id")?,
+        experiment_id: sqlx::Row::try_get(row, "experiment_id")?,
+        status,
+        config: serde_json::from_str(&sqlx::Row::try_get::<String, _>(row, "config_json")?)?,
+        started_at: parse_timestamp(&sqlx::Row::try_get::<String, _>(row, "started_at")?)?,
+        completed_at: completed_at.as_deref().map(parse_timestamp).transpose()?,
+    })
+}
+
+fn result_from_row(row: &sqlx::sqlite::SqliteRow) -> Result<ResultRecord> {
+    Ok(ResultRecord {
+        id: sqlx::Row::try_get(row, "id")?,
+        run_id: sqlx::Row::try_get(row, "run_id")?,
+        name: sqlx::Row::try_get(row, "name")?,
+        payload: serde_json::from_str(&sqlx::Row::try_get::<String, _>(row, "payload_json")?)?,
+        created_at: parse_timestamp(&sqlx::Row::try_get::<String, _>(row, "created_at")?)?,
+    })
+}
+
+fn report_from_row(row: &sqlx::sqlite::SqliteRow) -> Result<ReportRecord> {
+    Ok(ReportRecord {
+        id: sqlx::Row::try_get(row, "id")?,
+        run_id: sqlx::Row::try_get(row, "run_id")?,
+        schema_id: sqlx::Row::try_get(row, "schema_id")?,
+        schema_version: sqlx::Row::try_get::<i64, _>(row, "schema_version")? as u32,
+        format: sqlx::Row::try_get(row, "format")?,
+        document: serde_json::from_str(&sqlx::Row::try_get::<String, _>(row, "document_json")?)?,
+        created_at: parse_timestamp(&sqlx::Row::try_get::<String, _>(row, "created_at")?)?,
+    })
+}
+
+fn artifact_from_row(row: &sqlx::sqlite::SqliteRow) -> Result<ArtifactRecord> {
+    Ok(ArtifactRecord {
+        id: sqlx::Row::try_get(row, "id")?,
+        run_id: sqlx::Row::try_get(row, "run_id")?,
+        name: sqlx::Row::try_get(row, "name")?,
+        media_type: sqlx::Row::try_get(row, "media_type")?,
+        checksum: sqlx::Row::try_get(row, "checksum")?,
+        size_bytes: sqlx::Row::try_get::<i64, _>(row, "size_bytes")? as usize,
+        created_at: parse_timestamp(&sqlx::Row::try_get::<String, _>(row, "created_at")?)?,
+    })
 }
 
 #[cfg(test)]
@@ -461,7 +642,17 @@ mod tests {
             .unwrap();
         assert_eq!(db.artifact_data(&artifact.id).await.unwrap(), bytes);
 
+        let loaded_experiment = db.experiment(&experiment.id).await.unwrap();
+        assert_eq!(loaded_experiment.name, "Bell state");
+        assert_eq!(db.experiments(10, 0).await.unwrap().len(), 1);
+        assert_eq!(db.run(&run.id).await.unwrap().experiment_id, experiment.id);
+        assert_eq!(db.runs(&experiment.id, 10, 0).await.unwrap().len(), 1);
+        assert_eq!(db.results(&run.id).await.unwrap().len(), 1);
+        assert_eq!(db.reports(&run.id).await.unwrap().len(), 1);
+        assert_eq!(db.artifacts(&run.id).await.unwrap()[0].size_bytes, bytes.len());
+
         db.complete_run(&run.id).await.unwrap();
+        assert!(matches!(db.complete_run(&run.id).await, Err(QdbError::RunNotRunning(_))));
         let events = db.events(&run.id).await.unwrap();
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].event_type, "execution.started");
