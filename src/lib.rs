@@ -195,13 +195,11 @@ impl Database {
     }
 
     /// Create a new execution run under an existing experiment.
-    pub async fn create_run(
-        &self,
-        experiment_id: &str,
-        config: Option<&Value>,
-    ) -> Result<Run> {
+    pub async fn create_run(&self, experiment_id: &str, config: Option<&Value>) -> Result<Run> {
         let now = Utc::now();
-        let config = config.cloned().unwrap_or_else(|| Value::Object(Default::default()));
+        let config = config
+            .cloned()
+            .unwrap_or_else(|| Value::Object(Default::default()));
         let run = Run {
             id: Uuid::new_v4().to_string(),
             experiment_id: experiment_id.to_owned(),
@@ -452,7 +450,13 @@ mod tests {
 
         let bytes = b"artifact bytes";
         let artifact = db
-            .store_artifact(&run.id, "trace.bin", "application/octet-stream", None, bytes)
+            .store_artifact(
+                &run.id,
+                "trace.bin",
+                "application/octet-stream",
+                None,
+                bytes,
+            )
             .await
             .unwrap();
         assert_eq!(db.artifact_data(&artifact.id).await.unwrap(), bytes);
