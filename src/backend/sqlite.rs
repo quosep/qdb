@@ -9,6 +9,7 @@ use sqlx::{
 use crate::Result;
 
 /// Owns the SQLite pool and backend-specific initialization.
+#[derive(Debug, Clone)]
 pub(crate) struct SqliteBackend {
     pool: SqlitePool,
 }
