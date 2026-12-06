@@ -5,9 +5,9 @@ use sqlx::Row as _;
 
 use super::{parse_timestamp, SqliteBackend, SqliteTransaction};
 use crate::{
-    artifact_from_row, experiment_from_row, report_from_row, result_from_row,
-    run_from_row, ArtifactExport, Event, ExperimentExport, ExperimentSnapshot, QdbError, Result,
-    RunExport, RunSnapshot,
+    artifact_from_row, experiment_from_row, report_from_row, result_from_row, run_from_row,
+    ArtifactExport, Event, ExperimentExport, ExperimentSnapshot, QdbError, Result, RunExport,
+    RunSnapshot,
 };
 
 impl SqliteBackend {
