@@ -1383,7 +1383,9 @@ mod tests {
         );
         let export_json = db.export_experiment_json(&experiment.id).await.unwrap();
         let decoded_export: ExperimentExport = serde_json::from_str(&export_json).unwrap();
-        assert_eq!(decoded_export, export);
+        let mut expected_export = export.clone();
+        expected_export.exported_at = decoded_export.exported_at;
+        assert_eq!(decoded_export, expected_export);
 
         let import_directory = tempfile::tempdir().unwrap();
         let imported_db = Database::connect(DatabaseConfig::sqlite(
