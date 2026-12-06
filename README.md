@@ -62,7 +62,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 - **Events:** append events and retrieve a run's ordered event history.
 - **Results:** append JSON result records, retrieve all results for a run, or retrieve records by exact name.
 - **Reports:** append serialized report documents with schema ID, schema version, and format; retrieve them by run, or search across runs by schema ID and/or format.
-- **Artifacts:** store binary payloads, list metadata without loading bytes, retrieve bytes by artifact ID, search metadata across runs by optional name substring and media type, and verify byte length plus optional SHA-256 checksums.
+- **Artifacts:** store binary payloads, list metadata without loading bytes, retrieve bytes by artifact ID, search metadata across runs by optional name substring and media type, and verify persisted byte length plus optional SHA-256 checksums.
 
 List methods use a minimum page size of one when `limit` is zero. Results are ordered newest-first for experiments and runs, and oldest-first for per-run records. Experiment name search uses a case-insensitive substring match; result-name lookup uses an exact match. Report search accepts optional exact-match schema ID and format filters. Artifact search treats the name as a case-insensitive literal substring and media type as an exact match. Artifact checksum verification recognizes the `sha256:<lowercase-hex>` format; checksums in other formats are reported as unverifiable rather than mismatched.
 
