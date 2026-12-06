@@ -1,0 +1,466 @@
+//! Quosep's experiment and research-data persistence layer.
+//!
+//! The initial backend is SQLite. Data-access methods are asynchronous and
+//! preserve run history through append-only event, result, report, and artifact
+//! records.
+
+use std::path::Path;
+
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use sqlx::{
+    sqlite::{SqliteConnectOptions, SqlitePoolOptions},
+    SqlitePool,
+};
+use uuid::Uuid;
+
+pub use sqlx::Error as SqlxError;
+
+#[derive(Debug, thiserror::Error)]
+pub enum QdbError {
+    #[error("database error: {0}")]
+    Database(#[from] sqlx::Error),
+    #[error("migration error: {0}")]
+    Migration(#[from] sqlx::migrate::MigrateError),
+    #[error("JSON serialization error: {0}")]
+    Json(#[from] serde_json::Error),
+    #[error("run not found: {0}")]
+    RunNotFound(String),
+}
+
+pub type Result<T> = std::result::Result<T, QdbError>;
+
+/// Backend configuration. SQLite is the only enabled backend in this release.
+#[derive(Debug, Clone)]
+pub struct DatabaseConfig {
+    path: String,
+    max_connections: u32,
+}
+
+impl DatabaseConfig {
+    /// Open or create a local SQLite database file.
+    pub fn sqlite(path: impl AsRef<Path>) -> Self {
+        Self {
+            path: path.as_ref().to_string_lossy().into_owned(),
+            max_connections: 5,
+        }
+    }
+
+    /// Set the maximum number of pooled SQLite connections.
+    pub fn max_connections(mut self, max: u32) -> Self {
+        self.max_connections = max.max(1);
+        self
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Database {
+    pool: SqlitePool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Experiment {
+    pub id: String,
+    pub name: String,
+    pub description: Option<String>,
+    pub metadata: Value,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Run {
+    pub id: String,
+    pub experiment_id: String,
+    pub status: RunStatus,
+    pub config: Value,
+    pub started_at: DateTime<Utc>,
+    pub completed_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RunStatus {
+    Running,
+    Completed,
+    Failed,
+    Cancelled,
+}
+
+impl RunStatus {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Running => "running",
+            Self::Completed => "completed",
+            Self::Failed => "failed",
+            Self::Cancelled => "cancelled",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Event {
+    pub id: String,
+    pub run_id: String,
+    pub sequence: i64,
+    pub event_type: String,
+    pub payload: Value,
+    pub occurred_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ResultRecord {
+    pub id: String,
+    pub run_id: String,
+    pub name: String,
+    pub payload: Value,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ReportRecord {
+    pub id: String,
+    pub run_id: String,
+    pub schema_id: String,
+    pub schema_version: u32,
+    pub format: String,
+    pub document: Value,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ArtifactRecord {
+    pub id: String,
+    pub run_id: String,
+    pub name: String,
+    pub media_type: String,
+    pub checksum: Option<String>,
+    pub size_bytes: usize,
+    pub created_at: DateTime<Utc>,
+}
+
+impl Database {
+    /// Connect to SQLite and apply pending schema migrations.
+    pub async fn connect(config: DatabaseConfig) -> Result<Self> {
+        let options = SqliteConnectOptions::new()
+            .filename(&config.path)
+            .create_if_missing(true)
+            .foreign_keys(true)
+            .journal_mode(sqlx::sqlite::SqliteJournalMode::Wal);
+
+        let pool = SqlitePoolOptions::new()
+            .max_connections(config.max_connections)
+            .connect_with(options)
+            .await?;
+
+        sqlx::migrate!("./migrations").run(&pool).await?;
+        Ok(Self { pool })
+    }
+
+    /// Close all pooled connections.
+    pub async fn close(&self) {
+        self.pool.close().await;
+    }
+
+    /// Create a research experiment.
+    pub async fn create_experiment(
+        &self,
+        name: &str,
+        description: Option<&str>,
+    ) -> Result<Experiment> {
+        let now = Utc::now();
+        let experiment = Experiment {
+            id: Uuid::new_v4().to_string(),
+            name: name.to_owned(),
+            description: description.map(str::to_owned),
+            metadata: Value::Object(Default::default()),
+            created_at: now,
+            updated_at: now,
+        };
+
+        sqlx::query(
+            "INSERT INTO experiments (id, name, description, metadata_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
+        )
+        .bind(&experiment.id)
+        .bind(&experiment.name)
+        .bind(&experiment.description)
+        .bind(serde_json::to_string(&experiment.metadata)?)
+        .bind(now.to_rfc3339())
+        .bind(now.to_rfc3339())
+        .execute(&self.pool)
+        .await?;
+
+        Ok(experiment)
+    }
+
+    /// Create a new execution run under an existing experiment.
+    pub async fn create_run(
+        &self,
+        experiment_id: &str,
+        config: Option<&Value>,
+    ) -> Result<Run> {
+        let now = Utc::now();
+        let config = config.cloned().unwrap_or_else(|| Value::Object(Default::default()));
+        let run = Run {
+            id: Uuid::new_v4().to_string(),
+            experiment_id: experiment_id.to_owned(),
+            status: RunStatus::Running,
+            config: config.clone(),
+            started_at: now,
+            completed_at: None,
+        };
+
+        sqlx::query(
+            "INSERT INTO runs (id, experiment_id, status, config_json, started_at) VALUES (?, ?, ?, ?, ?)",
+        )
+        .bind(&run.id)
+        .bind(&run.experiment_id)
+        .bind(run.status.as_str())
+        .bind(serde_json::to_string(&config)?)
+        .bind(now.to_rfc3339())
+        .execute(&self.pool)
+        .await?;
+
+        Ok(run)
+    }
+
+    /// Append an event to a run's ordered history.
+    pub async fn append_event(
+        &self,
+        run_id: &str,
+        event_type: &str,
+        payload: Option<&Value>,
+    ) -> Result<Event> {
+        let id = Uuid::new_v4().to_string();
+        let now = Utc::now();
+        let payload = payload.cloned().unwrap_or(Value::Null);
+        let encoded = serde_json::to_string(&payload)?;
+        let mut tx = self.pool.begin().await?;
+
+        let row = sqlx::query(
+            "INSERT INTO events (id, run_id, event_type, payload_json, occurred_at) VALUES (?, ?, ?, ?, ?) RETURNING sequence",
+        )
+        .bind(&id)
+        .bind(run_id)
+        .bind(event_type)
+        .bind(encoded)
+        .bind(now.to_rfc3339())
+        .fetch_one(&mut *tx)
+        .await?;
+
+        let sequence: i64 = sqlx::Row::try_get(&row, "sequence")?;
+        tx.commit().await?;
+
+        Ok(Event {
+            id,
+            run_id: run_id.to_owned(),
+            sequence,
+            event_type: event_type.to_owned(),
+            payload,
+            occurred_at: now,
+        })
+    }
+
+    /// Store a named JSON result. Existing records are never overwritten.
+    pub async fn store_result(
+        &self,
+        run_id: &str,
+        name: &str,
+        payload: &Value,
+    ) -> Result<ResultRecord> {
+        let record = ResultRecord {
+            id: Uuid::new_v4().to_string(),
+            run_id: run_id.to_owned(),
+            name: name.to_owned(),
+            payload: payload.clone(),
+            created_at: Utc::now(),
+        };
+        sqlx::query(
+            "INSERT INTO results (id, run_id, name, payload_json, created_at) VALUES (?, ?, ?, ?, ?)",
+        )
+        .bind(&record.id)
+        .bind(run_id)
+        .bind(name)
+        .bind(serde_json::to_string(payload)?)
+        .bind(record.created_at.to_rfc3339())
+        .execute(&self.pool)
+        .await?;
+        Ok(record)
+    }
+
+    /// Store a QReport document without interpreting or rendering it.
+    pub async fn store_report(
+        &self,
+        run_id: &str,
+        schema_id: &str,
+        schema_version: u32,
+        format: &str,
+        document: &Value,
+    ) -> Result<ReportRecord> {
+        let record = ReportRecord {
+            id: Uuid::new_v4().to_string(),
+            run_id: run_id.to_owned(),
+            schema_id: schema_id.to_owned(),
+            schema_version,
+            format: format.to_owned(),
+            document: document.clone(),
+            created_at: Utc::now(),
+        };
+        sqlx::query(
+            "INSERT INTO reports (id, run_id, schema_id, schema_version, format, document_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind(&record.id)
+        .bind(run_id)
+        .bind(schema_id)
+        .bind(i64::from(schema_version))
+        .bind(format)
+        .bind(serde_json::to_string(document)?)
+        .bind(record.created_at.to_rfc3339())
+        .execute(&self.pool)
+        .await?;
+        Ok(record)
+    }
+
+    /// Store an opaque artifact payload and return its metadata.
+    pub async fn store_artifact(
+        &self,
+        run_id: &str,
+        name: &str,
+        media_type: &str,
+        checksum: Option<&str>,
+        data: &[u8],
+    ) -> Result<ArtifactRecord> {
+        let record = ArtifactRecord {
+            id: Uuid::new_v4().to_string(),
+            run_id: run_id.to_owned(),
+            name: name.to_owned(),
+            media_type: media_type.to_owned(),
+            checksum: checksum.map(str::to_owned),
+            size_bytes: data.len(),
+            created_at: Utc::now(),
+        };
+        sqlx::query(
+            "INSERT INTO artifacts (id, run_id, name, media_type, checksum, data, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind(&record.id)
+        .bind(run_id)
+        .bind(name)
+        .bind(media_type)
+        .bind(&record.checksum)
+        .bind(data)
+        .bind(record.created_at.to_rfc3339())
+        .execute(&self.pool)
+        .await?;
+        Ok(record)
+    }
+
+    /// Mark a run as completed without changing its previously stored records.
+    pub async fn complete_run(&self, run_id: &str) -> Result<()> {
+        self.finish_run(run_id, RunStatus::Completed).await
+    }
+
+    /// Mark a run as failed.
+    pub async fn fail_run(&self, run_id: &str) -> Result<()> {
+        self.finish_run(run_id, RunStatus::Failed).await
+    }
+
+    async fn finish_run(&self, run_id: &str, status: RunStatus) -> Result<()> {
+        let result = sqlx::query(
+            "UPDATE runs SET status = ?, completed_at = ? WHERE id = ? AND status = 'running'",
+        )
+        .bind(status.as_str())
+        .bind(Utc::now().to_rfc3339())
+        .bind(run_id)
+        .execute(&self.pool)
+        .await?;
+
+        if result.rows_affected() == 0 {
+            return Err(QdbError::RunNotFound(run_id.to_owned()));
+        }
+        Ok(())
+    }
+
+    /// Retrieve the ordered event history for a run.
+    pub async fn events(&self, run_id: &str) -> Result<Vec<Event>> {
+        let rows = sqlx::query(
+            "SELECT id, run_id, sequence, event_type, payload_json, occurred_at FROM events WHERE run_id = ? ORDER BY sequence",
+        )
+        .bind(run_id)
+        .fetch_all(&self.pool)
+        .await?;
+
+        rows.into_iter()
+            .map(|row| {
+                let occurred_at: String = sqlx::Row::try_get(&row, "occurred_at")?;
+                let payload: String = sqlx::Row::try_get(&row, "payload_json")?;
+                Ok(Event {
+                    id: sqlx::Row::try_get(&row, "id")?,
+                    run_id: sqlx::Row::try_get(&row, "run_id")?,
+                    sequence: sqlx::Row::try_get(&row, "sequence")?,
+                    event_type: sqlx::Row::try_get(&row, "event_type")?,
+                    payload: serde_json::from_str(&payload)?,
+                    occurred_at: DateTime::parse_from_rfc3339(&occurred_at)
+                        .map_err(|error| sqlx::Error::Decode(Box::new(error)))?
+                        .with_timezone(&Utc),
+                })
+            })
+            .collect::<std::result::Result<Vec<_>, QdbError>>()
+    }
+
+    /// Retrieve the JSON payload of a stored artifact.
+    pub async fn artifact_data(&self, artifact_id: &str) -> Result<Vec<u8>> {
+        let row = sqlx::query("SELECT data FROM artifacts WHERE id = ?")
+            .bind(artifact_id)
+            .fetch_one(&self.pool)
+            .await?;
+        Ok(sqlx::Row::try_get(&row, "data")?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn persists_run_history_results_reports_and_artifacts() {
+        let directory = tempfile::tempdir().unwrap();
+        let db = Database::connect(DatabaseConfig::sqlite(directory.path().join("test.db")))
+            .await
+            .unwrap();
+
+        let experiment = db
+            .create_experiment("Bell state", Some("A persistence test"))
+            .await
+            .unwrap();
+        let run = db.create_run(&experiment.id, None).await.unwrap();
+        let event = db
+            .append_event(&run.id, "execution.started", None)
+            .await
+            .unwrap();
+        assert_eq!(event.sequence, 1);
+
+        let result = serde_json::json!({"probabilities": {"00": 0.5, "11": 0.5}});
+        db.store_result(&run.id, "measurement", &result)
+            .await
+            .unwrap();
+
+        let report = serde_json::json!({"schema": "quosep.qreport", "version": 1});
+        db.store_report(&run.id, "quosep.qreport", 1, "json", &report)
+            .await
+            .unwrap();
+
+        let bytes = b"artifact bytes";
+        let artifact = db
+            .store_artifact(&run.id, "trace.bin", "application/octet-stream", None, bytes)
+            .await
+            .unwrap();
+        assert_eq!(db.artifact_data(&artifact.id).await.unwrap(), bytes);
+
+        db.complete_run(&run.id).await.unwrap();
+        let events = db.events(&run.id).await.unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].event_type, "execution.started");
+        db.close().await;
+    }
+}
