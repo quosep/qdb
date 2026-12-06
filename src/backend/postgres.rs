@@ -103,7 +103,7 @@ mod tests {
         assert!(health.is_ok());
 
         backend.close().await;
-        let admin = sqlx::PgConnection::connect_with(&admin_options)
+        let mut admin = sqlx::PgConnection::connect_with(&admin_options)
             .await
             .expect("reconnect PostgreSQL test service");
         admin
