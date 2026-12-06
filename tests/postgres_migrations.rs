@@ -47,7 +47,10 @@ async fn postgres_migrations_support_fresh_install_and_v1_upgrade() {
 
     create_schema(&admin, "qdb_migration_fresh").await;
     let mut fresh = connect_schema(&url, "qdb_migration_fresh").await;
-    fresh.execute(INITIAL).await.expect("apply initial migration");
+    sqlx::raw_sql(INITIAL)
+        .execute(&mut fresh)
+        .await
+        .expect("apply initial migration");
     fresh
         .execute(ARTIFACT_SIZE)
         .await
@@ -64,7 +67,8 @@ async fn postgres_migrations_support_fresh_install_and_v1_upgrade() {
     create_schema(&admin, "qdb_migration_upgrade").await;
     let mut upgrade = connect_schema(&url, "qdb_migration_upgrade").await;
     upgrade
-        .execute(INITIAL)
+        sqlx::raw_sql(INITIAL)
+        .execute(&mut upgrade)
         .await
         .expect("apply version-one schema");
     upgrade
