@@ -285,7 +285,10 @@ impl Database {
     /// Check SQLite page/index integrity and report the current migration version.
     pub async fn health_check(&self) -> Result<DatabaseHealth> {
         let (schema_version, integrity_messages) = self.pool.health_check().await?;
-        Ok(DatabaseHealth { schema_version, integrity_messages })
+        Ok(DatabaseHealth {
+            schema_version,
+            integrity_messages,
+        })
     }
 
     /// Checkpoint the SQLite write-ahead log.
