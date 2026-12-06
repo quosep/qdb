@@ -1,5 +1,5 @@
 //! SQLite connection and lifecycle adapter.
-use std::{ops::Deref, path::Path};
+use std::path::Path;
 
 use sqlx::{
     sqlite::{SqliteConnectOptions, SqlitePoolOptions},
@@ -29,6 +29,14 @@ impl SqliteBackend {
 
         sqlx::migrate!("./migrations").run(&pool).await?;
         Ok(Self { pool })
+    }
+
+    pub(crate) fn pool(&self) -> &SqlitePool {
+        &self.pool
+    }
+
+    pub(crate) async fn close(&self) {
+        self.pool.close().await;
     }
 
     pub(crate) async fn health_check(&self) -> sqlx::Result<(i64, Vec<String>)> {
@@ -126,10 +134,3 @@ impl SqliteBackend {
     }
 }
 
-impl Deref for SqliteBackend {
-    type Target = SqlitePool;
-
-    fn deref(&self) -> &Self::Target {
-        &self.pool
-    }
-}
