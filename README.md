@@ -12,28 +12,52 @@ QDB is under initial development. The first implementation targets local SQLite 
 
 - **SQLite first:** a database file is sufficient for local research and development.
 - **Server backend later:** PostgreSQL will be added behind the same public API for shared and remote deployments.
-- **Append-oriented history:** runs and events preserve execution history.
+- **Append-oriented history:** events, results, and reports are retained as separate records.
 - **Structured records:** experiments, runs, events, results, reports, and artifacts are distinct records.
 - **QReport integration:** QDB stores serialized QReport output and its schema metadata; it does not generate reports.
 
-## Initial data model
+## Data model
 
-- **Experiment:** a named research effort and descriptive metadata.
-- **Run:** one execution attempt belonging to an experiment.
-- **Event:** an ordered record associated with a run.
-- **Result:** a named JSON payload produced by a Quosep component.
-- **Report:** a serialized QReport document, including schema identifier and version.
-- **Artifact:** an opaque byte payload with media type and optional checksum.
+| Record | Purpose |
+| --- | --- |
+| Experiment | A named research effort and descriptive metadata |
+| Run | One execution attempt belonging to an experiment |
+| Event | An ordered record associated with a run |
+| Result | A named JSON payload produced by a Quosep component |
+| Report | A serialized report document with schema identifier and version |
+| Artifact | An opaque byte payload with media type and optional checksum |
 
-## Planned API
+## Usage
 
-The Rust API will be asynchronous. The initial release focuses on SQLite; the public configuration API will be kept backend-neutral so PostgreSQL can be added without changing data-access concepts.
+```rust
+use quosep_qdb::{Database, DatabaseConfig};
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let db = Database::connect(DatabaseConfig::sqlite("./quosep.db")).await?;
+    let experiment = db.create_experiment("Bell-state study", None).await?;
+    let run = db.create_run(&experiment.id, None).await?;
+
+    db.append_event(&run.id, "execution.started", None).await?;
+    db.store_result(
+        &run.id,
+        "measurement",
+        &serde_json::json!({"00": 0.5, "11": 0.5}),
+    ).await?;
+    db.complete_run(&run.id).await?;
+    db.close().await;
+    Ok(())
+}
+```
+
+The API is asynchronous. The initial release focuses on SQLite; PostgreSQL is planned as the first server backend.
 
 ## Development
 
 ```sh
 cargo fmt --all -- --check
-cargo test --all-features
+cargo test --all-targets
+cargo clippy --all-targets -- -D warnings
 ```
 
 ## License
