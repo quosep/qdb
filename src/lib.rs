@@ -36,6 +36,8 @@ pub enum QdbError {
     RunNotRunning(String),
     #[error("invalid QDB export: {0}")]
     InvalidExport(String),
+    #[error("artifact payload is too large for SQLite: {0} bytes")]
+    ArtifactTooLarge(usize),
 }
 
 pub type Result<T> = std::result::Result<T, QdbError>;
@@ -399,6 +401,8 @@ impl Database {
         checksum: Option<&str>,
         data: &[u8],
     ) -> Result<ArtifactRecord> {
+        let size_bytes = i64::try_from(data.len())
+            .map_err(|_| QdbError::ArtifactTooLarge(data.len()))?;
         let record = ArtifactRecord {
             id: Uuid::new_v4().to_string(),
             run_id: run_id.to_owned(),
@@ -417,7 +421,7 @@ impl Database {
         .bind(media_type)
         .bind(&record.checksum)
         .bind(data)
-        .bind(i64::try_from(record.size_bytes).unwrap_or(i64::MAX))
+        .bind(size_bytes)
         .bind(record.created_at.to_rfc3339())
         .execute(&self.pool)
         .await?;
@@ -1229,7 +1233,8 @@ fn report_from_row(row: &sqlx::sqlite::SqliteRow) -> Result<ReportRecord> {
         id: sqlx::Row::try_get(row, "id")?,
         run_id: sqlx::Row::try_get(row, "run_id")?,
         schema_id: sqlx::Row::try_get(row, "schema_id")?,
-        schema_version: sqlx::Row::try_get::<i64, _>(row, "schema_version")? as u32,
+        schema_version: u32::try_from(sqlx::Row::try_get::<i64, _>(row, "schema_version")?)
+            .map_err(|error| QdbError::Database(sqlx::Error::Decode(Box::new(error))))?,
         format: sqlx::Row::try_get(row, "format")?,
         document: serde_json::from_str(&sqlx::Row::try_get::<String, _>(row, "document_json")?)?,
         created_at: parse_timestamp(&sqlx::Row::try_get::<String, _>(row, "created_at")?)?,
@@ -1243,7 +1248,8 @@ fn artifact_from_row(row: &sqlx::sqlite::SqliteRow) -> Result<ArtifactRecord> {
         name: sqlx::Row::try_get(row, "name")?,
         media_type: sqlx::Row::try_get(row, "media_type")?,
         checksum: sqlx::Row::try_get(row, "checksum")?,
-        size_bytes: sqlx::Row::try_get::<i64, _>(row, "size_bytes")? as usize,
+        size_bytes: usize::try_from(sqlx::Row::try_get::<i64, _>(row, "size_bytes")?)
+            .map_err(|error| QdbError::Database(sqlx::Error::Decode(Box::new(error))))?,
         created_at: parse_timestamp(&sqlx::Row::try_get::<String, _>(row, "created_at")?)?,
     })
 }
