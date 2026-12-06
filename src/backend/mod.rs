@@ -3,6 +3,7 @@ mod artifacts;
 mod events;
 mod experiments;
 mod imports;
+mod postgres;
 mod records;
 mod rows;
 mod runs;
