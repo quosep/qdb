@@ -353,7 +353,7 @@ impl Database {
             created_at: Utc::now(),
         };
         sqlx::query(
-            "INSERT INTO artifacts (id, run_id, name, media_type, checksum, data, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO artifacts (id, run_id, name, media_type, checksum, data, size_bytes, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(&record.id)
         .bind(run_id)
@@ -361,6 +361,7 @@ impl Database {
         .bind(media_type)
         .bind(&record.checksum)
         .bind(data)
+        .bind(i64::try_from(record.size_bytes).unwrap_or(i64::MAX))
         .bind(record.created_at.to_rfc3339())
         .execute(&self.pool)
         .await?;
@@ -655,7 +656,7 @@ impl Database {
     /// List artifact metadata for a run without loading artifact bytes.
     pub async fn artifacts(&self, run_id: &str) -> Result<Vec<ArtifactRecord>> {
         let rows = sqlx::query(
-            "SELECT id, run_id, name, media_type, checksum, length(data) AS size_bytes, created_at FROM artifacts WHERE run_id = ? ORDER BY created_at, id",
+            "SELECT id, run_id, name, media_type, checksum, size_bytes, created_at FROM artifacts WHERE run_id = ? ORDER BY created_at, id",
         )
         .bind(run_id)
         .fetch_all(&self.pool)
@@ -685,7 +686,7 @@ impl Database {
         let rows = match (pattern, media_type) {
             (Some(pattern), Some(media_type)) => {
                 sqlx::query(
-                    "SELECT id, run_id, name, media_type, checksum, length(data) AS size_bytes, created_at FROM artifacts WHERE name LIKE ? ESCAPE '!' COLLATE NOCASE AND media_type = ? ORDER BY created_at DESC, id LIMIT ? OFFSET ?",
+                    "SELECT id, run_id, name, media_type, checksum, size_bytes, created_at FROM artifacts WHERE name LIKE ? ESCAPE '!' COLLATE NOCASE AND media_type = ? ORDER BY created_at DESC, id LIMIT ? OFFSET ?",
                 )
                 .bind(pattern)
                 .bind(media_type)
@@ -696,7 +697,7 @@ impl Database {
             }
             (Some(pattern), None) => {
                 sqlx::query(
-                    "SELECT id, run_id, name, media_type, checksum, length(data) AS size_bytes, created_at FROM artifacts WHERE name LIKE ? ESCAPE '!' COLLATE NOCASE ORDER BY created_at DESC, id LIMIT ? OFFSET ?",
+                    "SELECT id, run_id, name, media_type, checksum, size_bytes, created_at FROM artifacts WHERE name LIKE ? ESCAPE '!' COLLATE NOCASE ORDER BY created_at DESC, id LIMIT ? OFFSET ?",
                 )
                 .bind(pattern)
                 .bind(i64::from(limit.max(1)))
@@ -706,7 +707,7 @@ impl Database {
             }
             (None, Some(media_type)) => {
                 sqlx::query(
-                    "SELECT id, run_id, name, media_type, checksum, length(data) AS size_bytes, created_at FROM artifacts WHERE media_type = ? ORDER BY created_at DESC, id LIMIT ? OFFSET ?",
+                    "SELECT id, run_id, name, media_type, checksum, size_bytes, created_at FROM artifacts WHERE media_type = ? ORDER BY created_at DESC, id LIMIT ? OFFSET ?",
                 )
                 .bind(media_type)
                 .bind(i64::from(limit.max(1)))
@@ -716,7 +717,7 @@ impl Database {
             }
             (None, None) => {
                 sqlx::query(
-                    "SELECT id, run_id, name, media_type, checksum, length(data) AS size_bytes, created_at FROM artifacts ORDER BY created_at DESC, id LIMIT ? OFFSET ?",
+                    "SELECT id, run_id, name, media_type, checksum, size_bytes, created_at FROM artifacts ORDER BY created_at DESC, id LIMIT ? OFFSET ?",
                 )
                 .bind(i64::from(limit.max(1)))
                 .bind(i64::from(offset))
@@ -734,7 +735,7 @@ impl Database {
     /// A missing or non-SHA-256 checksum is reported as `None`, not as a failure.
     pub async fn verify_artifact(&self, artifact_id: &str) -> Result<ArtifactIntegrity> {
         let row = sqlx::query(
-            "SELECT checksum, length(data) AS size_bytes, data FROM artifacts WHERE id = ?",
+            "SELECT checksum, size_bytes, data FROM artifacts WHERE id = ?",
         )
         .bind(artifact_id)
         .fetch_one(&self.pool)
@@ -892,6 +893,18 @@ mod tests {
         let integrity = db.verify_artifact(&artifact.id).await.unwrap();
         assert!(integrity.size_matches);
         assert_eq!(integrity.checksum_matches, Some(true));
+        sqlx::query("UPDATE artifacts SET size_bytes = size_bytes + 1 WHERE id = ?")
+            .bind(&artifact.id)
+            .execute(&db.pool)
+            .await
+            .unwrap();
+        let tampered_integrity = db.verify_artifact(&artifact.id).await.unwrap();
+        assert!(!tampered_integrity.size_matches);
+        sqlx::query("UPDATE artifacts SET size_bytes = size_bytes - 1 WHERE id = ?")
+            .bind(&artifact.id)
+            .execute(&db.pool)
+            .await
+            .unwrap();
         assert_eq!(
             db.search_artifacts(Some("TRACE"), Some("application/octet-stream"), 10, 0)
                 .await
