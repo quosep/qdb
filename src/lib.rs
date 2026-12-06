@@ -761,12 +761,11 @@ impl Database {
         tx: &mut Transaction<'_, Sqlite>,
         experiment_id: &str,
     ) -> Result<ExperimentSnapshot> {
-
         let experiment_row = sqlx::query(
             "SELECT id, name, description, metadata_json, created_at, updated_at FROM experiments WHERE id = ?",
         )
         .bind(experiment_id)
-        .fetch_optional(&mut *tx)
+        .fetch_optional(&mut **tx)
         .await?
         .ok_or_else(|| QdbError::ExperimentNotFound(experiment_id.to_owned()))?;
         let experiment = experiment_from_row(&experiment_row)?;
@@ -775,7 +774,7 @@ impl Database {
             "SELECT id, experiment_id, status, config_json, started_at, completed_at FROM runs WHERE experiment_id = ? ORDER BY started_at DESC, id",
         )
         .bind(experiment_id)
-        .fetch_all(&mut *tx)
+        .fetch_all(&mut **tx)
         .await?;
         let runs = run_rows
             .iter()
@@ -788,7 +787,7 @@ impl Database {
                 "SELECT id, run_id, sequence, event_type, payload_json, occurred_at FROM events WHERE run_id = ? ORDER BY sequence",
             )
             .bind(&run.id)
-            .fetch_all(&mut *tx)
+            .fetch_all(&mut **tx)
             .await?;
             let events = event_rows
                 .iter()
@@ -810,7 +809,7 @@ impl Database {
                 "SELECT id, run_id, name, payload_json, created_at FROM results WHERE run_id = ? ORDER BY created_at, id",
             )
             .bind(&run.id)
-            .fetch_all(&mut *tx)
+            .fetch_all(&mut **tx)
             .await?;
             let results = result_rows
                 .iter()
@@ -821,7 +820,7 @@ impl Database {
                 "SELECT id, run_id, schema_id, schema_version, format, document_json, created_at FROM reports WHERE run_id = ? ORDER BY created_at, id",
             )
             .bind(&run.id)
-            .fetch_all(&mut *tx)
+            .fetch_all(&mut **tx)
             .await?;
             let reports = report_rows
                 .iter()
@@ -832,7 +831,7 @@ impl Database {
                 "SELECT id, run_id, name, media_type, checksum, size_bytes, created_at FROM artifacts WHERE run_id = ? ORDER BY created_at, id",
             )
             .bind(&run.id)
-            .fetch_all(&mut *tx)
+            .fetch_all(&mut **tx)
             .await?;
             let artifacts = artifact_rows
                 .iter()
