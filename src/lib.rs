@@ -469,9 +469,10 @@ impl Database {
         limit: u32,
         offset: u32,
     ) -> Result<Vec<Experiment>> {
-        let pattern = format!("%{}%", name_query);
+        let escaped = name_query.replace('!', "!!").replace('%', "!%").replace('_', "!_");
+        let pattern = format!("%{}%", escaped);
         let rows = sqlx::query(
-            "SELECT id, name, description, metadata_json, created_at, updated_at FROM experiments WHERE name LIKE ? COLLATE NOCASE ORDER BY created_at DESC, id LIMIT ? OFFSET ?",
+            "SELECT id, name, description, metadata_json, created_at, updated_at FROM experiments WHERE name LIKE ? ESCAPE '!' COLLATE NOCASE ORDER BY created_at DESC, id LIMIT ? OFFSET ?",
         )
         .bind(pattern)
         .bind(i64::from(limit.max(1)))
@@ -760,6 +761,13 @@ mod tests {
             db.complete_run(&run.id).await,
             Err(QdbError::RunNotRunning(_))
         ));
+        assert_eq!(
+            db.runs_with_status(&experiment.id, Some(RunStatus::Completed), 10, 0)
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
         let events = db.events(&run.id).await.unwrap();
         assert_eq!(events.len(), 2);
         assert_eq!(events[0].event_type, "execution.started");
