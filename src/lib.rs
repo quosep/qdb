@@ -1402,10 +1402,7 @@ mod tests {
             .unwrap();
         assert_eq!(imported_snapshot.runs.len(), 1);
         assert_eq!(
-            imported_db
-                .artifact_data(&artifact.id)
-                .await
-                .unwrap(),
+            imported_db.artifact_data(&artifact.id).await.unwrap(),
             bytes
         );
         assert!(matches!(
