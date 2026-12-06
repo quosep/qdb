@@ -484,25 +484,99 @@ impl Database {
 
     /// Retrieve an experiment and all records belonging to its runs.
     ///
+    /// All reads use one SQLite transaction for a consistent point-in-time view.
     /// Runs are newest first; records within each run retain their normal
-    /// chronological ordering. Artifact bytes are not loaded. This convenience
-    /// method performs multiple reads and is not a transactionally consistent
-    /// point-in-time export when concurrent writers are active.
+    /// chronological ordering. Artifact bytes are not loaded.
     pub async fn experiment_snapshot(&self, experiment_id: &str) -> Result<ExperimentSnapshot> {
-        let experiment = self.experiment(experiment_id).await?;
-        let runs = self.runs(experiment_id, u32::MAX, 0).await?;
+        let mut tx = self.pool.begin().await?;
+
+        let experiment_row = sqlx::query(
+            "SELECT id, name, description, metadata_json, created_at, updated_at FROM experiments WHERE id = ?",
+        )
+        .bind(experiment_id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(|| QdbError::ExperimentNotFound(experiment_id.to_owned()))?;
+        let experiment = experiment_from_row(&experiment_row)?;
+
+        let run_rows = sqlx::query(
+            "SELECT id, experiment_id, status, config_json, started_at, completed_at FROM runs WHERE experiment_id = ? ORDER BY started_at DESC, id",
+        )
+        .bind(experiment_id)
+        .fetch_all(&mut *tx)
+        .await?;
+        let runs = run_rows
+            .iter()
+            .map(run_from_row)
+            .collect::<Result<Vec<_>>>()?;
         let mut run_snapshots = Vec::with_capacity(runs.len());
 
         for run in runs {
+            let event_rows = sqlx::query(
+                "SELECT id, run_id, sequence, event_type, payload_json, occurred_at FROM events WHERE run_id = ? ORDER BY sequence",
+            )
+            .bind(&run.id)
+            .fetch_all(&mut *tx)
+            .await?;
+            let events = event_rows
+                .iter()
+                .map(|row| {
+                    let occurred_at: String = sqlx::Row::try_get(row, "occurred_at")?;
+                    let payload: String = sqlx::Row::try_get(row, "payload_json")?;
+                    Ok(Event {
+                        id: sqlx::Row::try_get(row, "id")?,
+                        run_id: sqlx::Row::try_get(row, "run_id")?,
+                        sequence: sqlx::Row::try_get(row, "sequence")?,
+                        event_type: sqlx::Row::try_get(row, "event_type")?,
+                        payload: serde_json::from_str(&payload)?,
+                        occurred_at: parse_timestamp(&occurred_at)?,
+                    })
+                })
+                .collect::<Result<Vec<_>>>()?;
+
+            let result_rows = sqlx::query(
+                "SELECT id, run_id, name, payload_json, created_at FROM results WHERE run_id = ? ORDER BY created_at, id",
+            )
+            .bind(&run.id)
+            .fetch_all(&mut *tx)
+            .await?;
+            let results = result_rows
+                .iter()
+                .map(result_from_row)
+                .collect::<Result<Vec<_>>>()?;
+
+            let report_rows = sqlx::query(
+                "SELECT id, run_id, schema_id, schema_version, format, document_json, created_at FROM reports WHERE run_id = ? ORDER BY created_at, id",
+            )
+            .bind(&run.id)
+            .fetch_all(&mut *tx)
+            .await?;
+            let reports = report_rows
+                .iter()
+                .map(report_from_row)
+                .collect::<Result<Vec<_>>>()?;
+
+            let artifact_rows = sqlx::query(
+                "SELECT id, run_id, name, media_type, checksum, size_bytes, created_at FROM artifacts WHERE run_id = ? ORDER BY created_at, id",
+            )
+            .bind(&run.id)
+            .fetch_all(&mut *tx)
+            .await?;
+            let artifacts = artifact_rows
+                .iter()
+                .map(artifact_from_row)
+                .collect::<Result<Vec<_>>>()?;
+
             run_snapshots.push(RunSnapshot {
-                events: self.events(&run.id).await?,
-                results: self.results(&run.id).await?,
-                reports: self.reports(&run.id).await?,
-                artifacts: self.artifacts(&run.id).await?,
                 run,
+                events,
+                results,
+                reports,
+                artifacts,
             });
         }
 
+        tx.commit().await?;
         Ok(ExperimentSnapshot {
             experiment,
             runs: run_snapshots,
