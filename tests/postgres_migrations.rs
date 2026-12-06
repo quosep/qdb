@@ -9,6 +9,7 @@ use sqlx::{
     postgres::{PgConnectOptions, PgConnection, PgPoolOptions},
     Connection, Executor, PgPool,
 };
+use std::path::Path;
 
 const INITIAL: &str = include_str!("../migrations/postgres/0001_initial.sql");
 const ARTIFACT_SIZE: &str = include_str!("../migrations/postgres/0002_artifact_size.sql");
@@ -46,23 +47,35 @@ async fn postgres_migrations_support_fresh_install_and_v1_upgrade() {
         .expect("connect PostgreSQL migration test service");
 
     create_schema(&admin, "qdb_migration_fresh").await;
-    let mut fresh = connect_schema(&url, "qdb_migration_fresh").await;
-    sqlx::raw_sql(INITIAL)
-        .execute(&mut fresh)
+    let fresh_options = PgConnectOptions::from_str(&url)
+        .expect("parse PostgreSQL test URL")
+        .options([("search_path", "qdb_migration_fresh")]);
+    let fresh_pool = PgPoolOptions::new()
+        .max_connections(2)
+        .connect_with(fresh_options)
         .await
-        .expect("apply initial migration");
-    sqlx::raw_sql(ARTIFACT_SIZE)
-        .execute(&mut fresh)
+        .expect("connect fresh-install pool");
+    let migrator = sqlx::migrate::Migrator::new(Path::new("./migrations/postgres"))
         .await
-        .expect("apply artifact-size migration");
+        .expect("load PostgreSQL migrations");
+    migrator
+        .run(&fresh_pool)
+        .await
+        .expect("run PostgreSQL SQLx migrations");
     let fresh_has_size: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'artifacts' AND column_name = 'size_bytes')",
     )
-    .fetch_one(&mut fresh)
+    .fetch_one(&fresh_pool)
     .await
     .expect("inspect fresh schema");
     assert!(fresh_has_size, "fresh install must include artifact size");
-    fresh.close().await.expect("close fresh-install connection");
+    let applied_versions: Vec<i64> =
+        sqlx::query_scalar("SELECT version FROM _sqlx_migrations ORDER BY version")
+            .fetch_all(&fresh_pool)
+            .await
+            .expect("read applied migration versions");
+    assert_eq!(applied_versions, vec![1, 2]);
+    fresh_pool.close().await;
 
     create_schema(&admin, "qdb_migration_upgrade").await;
     let mut upgrade = connect_schema(&url, "qdb_migration_upgrade").await;
