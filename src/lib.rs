@@ -14,7 +14,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use sqlx::{
     sqlite::{SqliteConnectOptions, SqlitePoolOptions},
-    SqlitePool,
+    Sqlite, SqlitePool, Transaction,
 };
 use uuid::Uuid;
 
@@ -697,15 +697,22 @@ impl Database {
     /// Export an experiment as a versioned, JSON-compatible document.
     ///
     /// Unlike an ExperimentSnapshot, this includes artifact bytes encoded as
-    /// standard base64 so the export is self-contained and portable.
+    /// standard base64 so the export is self-contained and portable. Metadata
+    /// and artifact bytes are read in one transaction.
     pub async fn export_experiment(&self, experiment_id: &str) -> Result<ExperimentExport> {
-        let snapshot = self.experiment_snapshot(experiment_id).await?;
+        let mut tx = self.pool.begin().await?;
+        let snapshot = Self::load_experiment_snapshot(&mut tx, experiment_id).await?;
         let mut runs = Vec::with_capacity(snapshot.runs.len());
 
         for run_snapshot in snapshot.runs {
             let mut artifacts = Vec::with_capacity(run_snapshot.artifacts.len());
             for artifact in run_snapshot.artifacts {
-                let data = self.artifact_data(&artifact.id).await?;
+                let data: Vec<u8> = sqlx::query_scalar(
+                    "SELECT data FROM artifacts WHERE id = ?",
+                )
+                .bind(&artifact.id)
+                .fetch_one(&mut *tx)
+                .await?;
                 artifacts.push(ArtifactExport {
                     artifact,
                     data_base64: BASE64.encode(data),
@@ -721,6 +728,7 @@ impl Database {
             });
         }
 
+        tx.commit().await?;
         Ok(ExperimentExport {
             format: "quosep.qdb.experiment".to_owned(),
             version: 1,
@@ -744,6 +752,15 @@ impl Database {
     /// chronological ordering. Artifact bytes are not loaded.
     pub async fn experiment_snapshot(&self, experiment_id: &str) -> Result<ExperimentSnapshot> {
         let mut tx = self.pool.begin().await?;
+        let snapshot = Self::load_experiment_snapshot(&mut tx, experiment_id).await?;
+        tx.commit().await?;
+        Ok(snapshot)
+    }
+
+    async fn load_experiment_snapshot(
+        tx: &mut Transaction<'_, Sqlite>,
+        experiment_id: &str,
+    ) -> Result<ExperimentSnapshot> {
 
         let experiment_row = sqlx::query(
             "SELECT id, name, description, metadata_json, created_at, updated_at FROM experiments WHERE id = ?",
@@ -831,7 +848,6 @@ impl Database {
             });
         }
 
-        tx.commit().await?;
         Ok(ExperimentSnapshot {
             experiment,
             runs: run_snapshots,
