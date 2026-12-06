@@ -40,6 +40,8 @@ pub enum QdbError {
     ArtifactTooLarge(usize),
     #[error("invalid backup destination: {0}")]
     InvalidBackupPath(String),
+    #[error("invalid QDB backup: {0}")]
+    InvalidBackup(String),
 }
 
 pub type Result<T> = std::result::Result<T, QdbError>;
@@ -279,35 +281,132 @@ impl Database {
     /// a standalone backup. The destination must not already exist.
     pub async fn backup_to(&self, destination: impl AsRef<Path>) -> Result<()> {
         let destination = destination.as_ref();
-        if destination.as_os_str().is_empty() || destination.file_name().is_none() {
-            return Err(QdbError::InvalidBackupPath(
-                "destination must name a file".to_owned(),
-            ));
-        }
-
-        match std::fs::symlink_metadata(destination) {
-            Ok(_) => {
-                return Err(QdbError::InvalidBackupPath(format!(
-                    "{} already exists",
-                    destination.display()
-                )));
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => {
-                return Err(QdbError::InvalidBackupPath(format!(
-                    "cannot inspect {}: {error}",
-                    destination.display()
-                )));
-            }
-        }
-
+        validate_new_backup_destination(destination)?;
         let destination = destination.to_string_lossy().into_owned();
+
         sqlx::query("VACUUM INTO ?")
             .bind(destination)
             .execute(&self.pool)
             .await?;
 
         Ok(())
+    }
+
+    /// Restore a standalone QDB backup into a new database file.
+    ///
+    /// The source is checked for SQLite integrity and the current QDB schema
+    /// before it is copied through SQLite's VACUUM INTO mechanism. The source
+    /// remains unchanged, and an existing destination is never overwritten.
+    /// The returned database is ready for use.
+    pub async fn restore_from_backup(
+        source: impl AsRef<Path>,
+        destination: impl AsRef<Path>,
+    ) -> Result<Self> {
+        let source = source.as_ref();
+        let destination = destination.as_ref();
+        validate_new_backup_destination(destination)?;
+
+        if !source.is_file() {
+            return Err(QdbError::InvalidBackup(format!(
+                "{} is not a readable backup file",
+                source.display()
+            )));
+        }
+        let source = source.canonicalize().map_err(|error| {
+            QdbError::InvalidBackup(format!("cannot resolve {}: {error}", source.display()))
+        })?;
+
+        let validation_options = SqliteConnectOptions::new()
+            .filename(&source)
+            .read_only(true)
+            .foreign_keys(true);
+        let validation_pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(validation_options)
+            .await
+            .map_err(|error| QdbError::InvalidBackup(error.to_string()))?;
+
+        let integrity_messages: Vec<String> =
+            sqlx::query_scalar("PRAGMA integrity_check")
+                .fetch_all(&validation_pool)
+                .await
+                .map_err(|error| QdbError::InvalidBackup(error.to_string()))?;
+        if integrity_messages != ["ok"] {
+            validation_pool.close().await;
+            return Err(QdbError::InvalidBackup(format!(
+                "SQLite integrity check failed: {}",
+                integrity_messages.join("; ")
+            )));
+        }
+
+        let schema_version: i64 = sqlx::query_scalar(
+            "SELECT COALESCE(MAX(version), 0) FROM _sqlx_migrations WHERE success = 1",
+        )
+        .fetch_one(&validation_pool)
+        .await
+        .map_err(|error| {
+            QdbError::InvalidBackup(format!("missing QDB migration metadata: {error}"))
+        })?;
+        validation_pool.close().await;
+
+        let expected_schema_version = sqlx::migrate!("./migrations")
+            .iter()
+            .last()
+            .map(|migration| migration.version)
+            .unwrap_or(0);
+        if schema_version != expected_schema_version {
+            return Err(QdbError::InvalidBackup(format!(
+                "schema version {schema_version} does not match required version {expected_schema_version}"
+            )));
+        }
+
+        let source_options = SqliteConnectOptions::new()
+            .filename(&source)
+            .create_if_missing(false)
+            .foreign_keys(true);
+        let source_pool = match SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(source_options)
+            .await
+        {
+            Ok(pool) => pool,
+            Err(error) => return Err(QdbError::InvalidBackup(error.to_string())),
+        };
+
+        let destination_string = destination.to_string_lossy().into_owned();
+        let restore_result = sqlx::query("VACUUM INTO ?")
+            .bind(destination_string)
+            .execute(&source_pool)
+            .await;
+        source_pool.close().await;
+        restore_result?;
+
+        let restored = match Self::connect(DatabaseConfig::sqlite(destination)).await {
+            Ok(database) => database,
+            Err(error) => {
+                let _ = std::fs::remove_file(destination);
+                return Err(error);
+            }
+        };
+
+        match restored.health_check().await {
+            Ok(health) if health.is_ok() && health.schema_version == expected_schema_version => {
+                Ok(restored)
+            }
+            Ok(health) => {
+                restored.close().await;
+                let _ = std::fs::remove_file(destination);
+                Err(QdbError::InvalidBackup(format!(
+                    "restored database failed validation: schema version {}, integrity {:?}",
+                    health.schema_version, health.integrity_messages
+                )))
+            }
+            Err(error) => {
+                restored.close().await;
+                let _ = std::fs::remove_file(destination);
+                Err(error)
+            }
+        }
     }
 
     /// Create a research experiment.
@@ -1250,6 +1349,26 @@ impl Database {
     }
 }
 
+fn validate_new_backup_destination(destination: &Path) -> Result<()> {
+    if destination.as_os_str().is_empty() || destination.file_name().is_none() {
+        return Err(QdbError::InvalidBackupPath(
+            "destination must name a file".to_owned(),
+        ));
+    }
+
+    match std::fs::symlink_metadata(destination) {
+        Ok(_) => Err(QdbError::InvalidBackupPath(format!(
+            "{} already exists",
+            destination.display()
+        ))),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(QdbError::InvalidBackupPath(format!(
+            "cannot inspect {}: {error}",
+            destination.display()
+        ))),
+    }
+}
+
 fn parse_timestamp(value: &str) -> Result<DateTime<Utc>> {
     Ok(DateTime::parse_from_rfc3339(value)
         .map_err(|error| sqlx::Error::Decode(Box::new(error)))?
@@ -1386,6 +1505,72 @@ mod tests {
 
         backup.close().await;
         db.close().await;
+    }
+
+    #[tokio::test]
+    async fn restores_valid_backup_and_rejects_invalid_or_existing_destinations() {
+        let directory = tempfile::tempdir().unwrap();
+        let source_path = directory.path().join("source.db");
+        let backup_path = directory.path().join("backup.db");
+        let restored_path = directory.path().join("restored.db");
+        let invalid_path = directory.path().join("invalid.db");
+        let invalid_destination = directory.path().join("must-not-exist.db");
+
+        let db = Database::connect(DatabaseConfig::sqlite(&source_path))
+            .await
+            .unwrap();
+        let experiment = db
+            .create_experiment("Restore test", Some("Validate backup restore"))
+            .await
+            .unwrap();
+        let run = db.create_run(&experiment.id, None).await.unwrap();
+        db.append_event(&run.id, "restore.test", None).await.unwrap();
+        db.store_result(&run.id, "answer", &serde_json::json!({"value": 42}))
+            .await
+            .unwrap();
+        db.store_artifact_with_sha256(
+            &run.id,
+            "payload.bin",
+            "application/octet-stream",
+            b"restored payload",
+        )
+        .await
+        .unwrap();
+        db.backup_to(&backup_path).await.unwrap();
+        db.close().await;
+
+        let restored = Database::restore_from_backup(&backup_path, &restored_path)
+            .await
+            .unwrap();
+        assert_eq!(
+            restored.experiment(&experiment.id).await.unwrap(),
+            experiment
+        );
+        assert_eq!(restored.events(&run.id).await.unwrap().len(), 1);
+        assert_eq!(
+            restored.results(&run.id).await.unwrap()[0].payload["value"],
+            42
+        );
+        let artifact = restored.artifacts(&run.id).await.unwrap().remove(0);
+        assert_eq!(
+            restored.artifact_data(&artifact.id).await.unwrap(),
+            b"restored payload"
+        );
+        assert!(restored.health_check().await.unwrap().is_ok());
+
+        assert!(matches!(
+            Database::restore_from_backup(&backup_path, &restored_path).await,
+            Err(QdbError::InvalidBackupPath(_))
+        ));
+
+        std::fs::write(&invalid_path, b"not a SQLite database").unwrap();
+        assert!(matches!(
+            Database::restore_from_backup(&invalid_path, &invalid_destination).await,
+            Err(QdbError::InvalidBackup(_))
+        ));
+        assert!(!invalid_destination.exists());
+
+        restored.close().await;
     }
 
     #[tokio::test]
