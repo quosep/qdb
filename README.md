@@ -11,7 +11,7 @@ QDB is under initial development. The first implementation targets local SQLite 
 ## Design
 
 - **SQLite first:** a database file is sufficient for local research and development.
-- **Server backend later:** PostgreSQL will be added behind the same public API for shared and remote deployments.
+- **Server backend later:** PostgreSQL is the planned first server backend. The internal backend module now owns SQLite connection setup and migration initialization; backend-specific query execution is still being separated before a second backend is introduced.
 - **Append-oriented history:** events, results, and reports are retained as separate records.
 - **Structured records:** experiments, runs, events, results, reports, and artifacts are distinct records.
 - **QReport integration:** QDB stores serialized QReport output and its schema metadata; it does not generate reports.
