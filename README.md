@@ -82,13 +82,15 @@ QDB-level validation and error types.
 Backup validation, schema-version checks, and the SQLite `VACUUM INTO` restore
 operation are also handled by the SQLite adapter. Transaction creation is
 routed through the adapter, and SQLite row decoding lives in
-`src/backend/rows.rs` rather than in the public API module. Experiment queries
-and run queries are separated into `src/backend/experiments.rs` and
-`src/backend/runs.rs`; the public `Database` methods delegate to these modules.
+`src/backend/rows.rs` rather than in the public API module. Experiment queries, run queries, event persistence, and run lifecycle
+transitions are separated into `src/backend/experiments.rs`,
+`src/backend/runs.rs`, and `src/backend/events.rs`; the public `Database`
+methods delegate to these modules. Completing or failing a run and appending
+its lifecycle event remain one SQLite transaction.
 
 This is an incremental internal boundary, not yet a pluggable multi-backend
-interface: event, result, report, artifact, snapshot, and import/export queries
-still contain SQLite-specific implementation details. PostgreSQL support will
+interface: result, report, artifact, snapshot, and import/export queries still
+contain SQLite-specific implementation details. PostgreSQL support will
 require a deliberate query/transaction abstraction rather than treating the
 SQLite adapter as interchangeable today.
 
