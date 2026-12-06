@@ -89,6 +89,9 @@ separated into backend modules: `experiments.rs`, `runs.rs`, `events.rs`,
 these modules. Completing a run and appending its lifecycle event remain one
 SQLite transaction.
 
+The planned contract and PostgreSQL acceptance criteria are documented in
+[`docs/backend-contract.md`](docs/backend-contract.md).
+
 This is an incremental internal boundary, not yet a pluggable multi-backend
 interface: SQL dialect, transaction, and connection details remain SQLite-specific. PostgreSQL support will
 require a deliberate query/transaction abstraction rather than treating the
