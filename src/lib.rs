@@ -6,6 +6,9 @@
 
 use std::path::Path;
 
+mod backend;
+use backend::SqliteBackend;
+
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 
 use chrono::{DateTime, Utc};
@@ -71,7 +74,7 @@ impl DatabaseConfig {
 
 #[derive(Debug, Clone)]
 pub struct Database {
-    pool: SqlitePool,
+    pool: SqliteBackend,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -270,18 +273,7 @@ pub struct ArtifactExport {
 impl Database {
     /// Connect to SQLite and apply pending schema migrations.
     pub async fn connect(config: DatabaseConfig) -> Result<Self> {
-        let options = SqliteConnectOptions::new()
-            .filename(&config.path)
-            .create_if_missing(true)
-            .foreign_keys(true)
-            .journal_mode(sqlx::sqlite::SqliteJournalMode::Wal);
-
-        let pool = SqlitePoolOptions::new()
-            .max_connections(config.max_connections)
-            .connect_with(options)
-            .await?;
-
-        sqlx::migrate!("./migrations").run(&pool).await?;
+        let pool = SqliteBackend::connect(&config.path, config.max_connections).await?;
         Ok(Self { pool })
     }
 
