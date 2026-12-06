@@ -392,7 +392,7 @@ impl Database {
         .bind(serde_json::to_string(&experiment.metadata)?)
         .bind(now.to_rfc3339())
         .bind(now.to_rfc3339())
-        .execute(&*self.pool)
+        .execute(self.pool.pool())
         .await?;
 
         Ok(experiment)
@@ -421,7 +421,7 @@ impl Database {
         .bind(run.status.as_str())
         .bind(serde_json::to_string(&config)?)
         .bind(now.to_rfc3339())
-        .execute(&*self.pool)
+        .execute(self.pool.pool())
         .await?;
 
         Ok(run)
@@ -438,7 +438,7 @@ impl Database {
         let now = Utc::now();
         let payload = payload.cloned().unwrap_or(Value::Null);
         let encoded = serde_json::to_string(&payload)?;
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.pool.pool().begin().await?;
 
         let row = sqlx::query(
             "INSERT INTO events (id, run_id, event_type, payload_json, occurred_at) VALUES (?, ?, ?, ?, ?) RETURNING sequence",
@@ -486,7 +486,7 @@ impl Database {
         .bind(name)
         .bind(serde_json::to_string(payload)?)
         .bind(record.created_at.to_rfc3339())
-        .execute(&*self.pool)
+        .execute(self.pool.pool())
         .await?;
         Ok(record)
     }
@@ -519,7 +519,7 @@ impl Database {
         .bind(format)
         .bind(serde_json::to_string(document)?)
         .bind(record.created_at.to_rfc3339())
-        .execute(&*self.pool)
+        .execute(self.pool.pool())
         .await?;
         Ok(record)
     }
@@ -555,7 +555,7 @@ impl Database {
         .bind(data)
         .bind(size_bytes)
         .bind(record.created_at.to_rfc3339())
-        .execute(&*self.pool)
+        .execute(self.pool.pool())
         .await?;
         Ok(record)
     }
@@ -585,7 +585,7 @@ impl Database {
 
     async fn finish_run(&self, run_id: &str, status: RunStatus) -> Result<()> {
         let now = Utc::now();
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.pool.pool().begin().await?;
         let result = sqlx::query(
             "UPDATE runs SET status = ?, completed_at = ? WHERE id = ? AND status = 'running'",
         )
@@ -630,7 +630,7 @@ impl Database {
             "SELECT id, run_id, sequence, event_type, payload_json, occurred_at FROM events WHERE run_id = ? ORDER BY sequence",
         )
         .bind(run_id)
-        .fetch_all(&*self.pool)
+        .fetch_all(self.pool.pool())
         .await?;
 
         rows.into_iter()
@@ -671,7 +671,7 @@ impl Database {
             )));
         }
 
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.pool.pool().begin().await?;
         let experiment = &export.experiment;
         sqlx::query(
             "INSERT INTO experiments (id, name, description, metadata_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
@@ -836,7 +836,7 @@ impl Database {
     /// standard base64 so the export is self-contained and portable. Metadata
     /// and artifact bytes are read in one transaction.
     pub async fn export_experiment(&self, experiment_id: &str) -> Result<ExperimentExport> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.pool.pool().begin().await?;
         let snapshot = Self::load_experiment_snapshot(&mut tx, experiment_id).await?;
         let mut runs = Vec::with_capacity(snapshot.runs.len());
 
@@ -885,7 +885,7 @@ impl Database {
     /// Runs are newest first; records within each run retain their normal
     /// chronological ordering. Artifact bytes are not loaded.
     pub async fn experiment_snapshot(&self, experiment_id: &str) -> Result<ExperimentSnapshot> {
-        let mut tx = self.pool.begin().await?;
+        let mut tx = self.pool.pool().begin().await?;
         let snapshot = Self::load_experiment_snapshot(&mut tx, experiment_id).await?;
         tx.commit().await?;
         Ok(snapshot)
@@ -993,7 +993,7 @@ impl Database {
             "SELECT id, name, description, metadata_json, created_at, updated_at FROM experiments WHERE id = ?",
         )
         .bind(experiment_id)
-        .fetch_optional(&*self.pool)
+        .fetch_optional(self.pool.pool())
         .await?
         .ok_or_else(|| QdbError::ExperimentNotFound(experiment_id.to_owned()))?;
         experiment_from_row(&row)
@@ -1006,7 +1006,7 @@ impl Database {
         )
         .bind(i64::from(limit.max(1)))
         .bind(i64::from(offset))
-        .fetch_all(&*self.pool)
+        .fetch_all(self.pool.pool())
         .await?;
 
         rows.iter().map(experiment_from_row).collect()
@@ -1032,7 +1032,7 @@ impl Database {
         .bind(pattern)
         .bind(i64::from(limit.max(1)))
         .bind(i64::from(offset))
-        .fetch_all(&*self.pool)
+        .fetch_all(self.pool.pool())
         .await?;
 
         rows.iter().map(experiment_from_row).collect()
@@ -1044,7 +1044,7 @@ impl Database {
             "SELECT id, experiment_id, status, config_json, started_at, completed_at FROM runs WHERE id = ?",
         )
         .bind(run_id)
-        .fetch_optional(&*self.pool)
+        .fetch_optional(self.pool.pool())
         .await?
         .ok_or_else(|| QdbError::RunNotFound(run_id.to_owned()))?;
         run_from_row(&row)
@@ -1058,7 +1058,7 @@ impl Database {
         .bind(experiment_id)
         .bind(i64::from(limit.max(1)))
         .bind(i64::from(offset))
-        .fetch_all(&*self.pool)
+        .fetch_all(self.pool.pool())
         .await?;
 
         rows.iter().map(run_from_row).collect()
@@ -1083,7 +1083,7 @@ impl Database {
                 .bind(status.as_str())
                 .bind(i64::from(limit.max(1)))
                 .bind(i64::from(offset))
-                .fetch_all(&*self.pool)
+                .fetch_all(self.pool.pool())
                 .await?
             }
             None => {
@@ -1093,7 +1093,7 @@ impl Database {
                 .bind(experiment_id)
                 .bind(i64::from(limit.max(1)))
                 .bind(i64::from(offset))
-                .fetch_all(&*self.pool)
+                .fetch_all(self.pool.pool())
                 .await?
             }
         };
@@ -1107,7 +1107,7 @@ impl Database {
             "SELECT id, run_id, name, payload_json, created_at FROM results WHERE run_id = ? ORDER BY created_at, id",
         )
         .bind(run_id)
-        .fetch_all(&*self.pool)
+        .fetch_all(self.pool.pool())
         .await?;
 
         rows.iter().map(result_from_row).collect()
@@ -1120,7 +1120,7 @@ impl Database {
         )
         .bind(run_id)
         .bind(name)
-        .fetch_all(&*self.pool)
+        .fetch_all(self.pool.pool())
         .await?;
 
         rows.iter().map(result_from_row).collect()
@@ -1132,7 +1132,7 @@ impl Database {
             "SELECT id, run_id, schema_id, schema_version, format, document_json, created_at FROM reports WHERE run_id = ? ORDER BY created_at, id",
         )
         .bind(run_id)
-        .fetch_all(&*self.pool)
+        .fetch_all(self.pool.pool())
         .await?;
 
         rows.iter().map(report_from_row).collect()
@@ -1157,7 +1157,7 @@ impl Database {
                 .bind(format)
                 .bind(i64::from(limit.max(1)))
                 .bind(i64::from(offset))
-                .fetch_all(&*self.pool)
+                .fetch_all(self.pool.pool())
                 .await?
             }
             (Some(schema_id), None) => {
@@ -1167,7 +1167,7 @@ impl Database {
                 .bind(schema_id)
                 .bind(i64::from(limit.max(1)))
                 .bind(i64::from(offset))
-                .fetch_all(&*self.pool)
+                .fetch_all(self.pool.pool())
                 .await?
             }
             (None, Some(format)) => {
@@ -1177,7 +1177,7 @@ impl Database {
                 .bind(format)
                 .bind(i64::from(limit.max(1)))
                 .bind(i64::from(offset))
-                .fetch_all(&*self.pool)
+                .fetch_all(self.pool.pool())
                 .await?
             }
             (None, None) => {
@@ -1186,7 +1186,7 @@ impl Database {
                 )
                 .bind(i64::from(limit.max(1)))
                 .bind(i64::from(offset))
-                .fetch_all(&*self.pool)
+                .fetch_all(self.pool.pool())
                 .await?
             }
         };
@@ -1200,7 +1200,7 @@ impl Database {
             "SELECT id, run_id, name, media_type, checksum, size_bytes, created_at FROM artifacts WHERE run_id = ? ORDER BY created_at, id",
         )
         .bind(run_id)
-        .fetch_all(&*self.pool)
+        .fetch_all(self.pool.pool())
         .await?;
 
         rows.iter().map(artifact_from_row).collect()
@@ -1233,7 +1233,7 @@ impl Database {
                 .bind(media_type)
                 .bind(i64::from(limit.max(1)))
                 .bind(i64::from(offset))
-                .fetch_all(&*self.pool)
+                .fetch_all(self.pool.pool())
                 .await?
             }
             (Some(pattern), None) => {
@@ -1243,7 +1243,7 @@ impl Database {
                 .bind(pattern)
                 .bind(i64::from(limit.max(1)))
                 .bind(i64::from(offset))
-                .fetch_all(&*self.pool)
+                .fetch_all(self.pool.pool())
                 .await?
             }
             (None, Some(media_type)) => {
@@ -1253,7 +1253,7 @@ impl Database {
                 .bind(media_type)
                 .bind(i64::from(limit.max(1)))
                 .bind(i64::from(offset))
-                .fetch_all(&*self.pool)
+                .fetch_all(self.pool.pool())
                 .await?
             }
             (None, None) => {                sqlx::query(
@@ -1261,7 +1261,7 @@ impl Database {
                 )
                 .bind(i64::from(limit.max(1)))
                 .bind(i64::from(offset))
-                .fetch_all(&*self.pool)
+                .fetch_all(self.pool.pool())
                 .await?
             }
         };
@@ -1276,7 +1276,7 @@ impl Database {
     pub async fn verify_artifact(&self, artifact_id: &str) -> Result<ArtifactIntegrity> {
         let row = sqlx::query("SELECT checksum, size_bytes, data FROM artifacts WHERE id = ?")
             .bind(artifact_id)
-            .fetch_one(&*self.pool)
+            .fetch_one(self.pool.pool())
             .await?;
         let checksum: Option<String> = sqlx::Row::try_get(&row, "checksum")?;
         let stored_size: i64 = sqlx::Row::try_get(&row, "size_bytes")?;
@@ -1301,7 +1301,7 @@ impl Database {
     pub async fn artifact_data(&self, artifact_id: &str) -> Result<Vec<u8>> {
         let row = sqlx::query("SELECT data FROM artifacts WHERE id = ?")
             .bind(artifact_id)
-            .fetch_one(&*self.pool)
+            .fetch_one(self.pool.pool())
             .await?;
         Ok(sqlx::Row::try_get(&row, "data")?)
     }
@@ -1611,14 +1611,14 @@ mod tests {
         assert_eq!(integrity.checksum_matches, Some(true));
         sqlx::query("UPDATE artifacts SET size_bytes = size_bytes + 1 WHERE id = ?")
             .bind(&artifact.id)
-            .execute(&*db.pool)
+            .execute(db.pool.pool())
             .await
             .unwrap();
         let tampered_integrity = db.verify_artifact(&artifact.id).await.unwrap();
         assert!(!tampered_integrity.size_matches);
         sqlx::query("UPDATE artifacts SET size_bytes = size_bytes - 1 WHERE id = ?")
             .bind(&artifact.id)
-            .execute(&*db.pool)
+            .execute(db.pool.pool())
             .await
             .unwrap();
         assert_eq!(
