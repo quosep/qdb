@@ -1,6 +1,8 @@
 //! Internal database backend adapters.
+mod artifacts;
 mod events;
 mod experiments;
+mod records;
 mod rows;
 mod runs;
 mod sqlite;
