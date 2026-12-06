@@ -80,9 +80,10 @@ API delegates these maintenance operations to that adapter while retaining
 QDB-level validation and error types.
 
 Backup validation, schema-version checks, and the SQLite `VACUUM INTO` restore
-operation are also handled by the SQLite adapter. Transaction creation is now
-routed through the adapter, and the SQLx SQLite transaction type is named at
-the backend boundary rather than imported directly by the public API module.
+operation are also handled by the SQLite adapter. Transaction creation is
+routed through the adapter, and SQLite row decoding lives in
+`src/backend/rows.rs` rather than in the public API module. The SQLx SQLite
+transaction and row types are therefore confined to the backend boundary.
 
 This is an incremental internal boundary, not yet a pluggable multi-backend
 interface: CRUD queries, row decoding, transactions, and backup restoration
