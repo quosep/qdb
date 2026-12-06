@@ -314,10 +314,7 @@ impl Database {
     ///
     /// Passive mode never waits for readers or writers. Full, Restart, and
     /// Truncate modes may wait for other connections to release their locks.
-    pub async fn checkpoint_wal(
-        &self,
-        mode: WalCheckpointMode,
-    ) -> Result<WalCheckpointResult> {
+    pub async fn checkpoint_wal(&self, mode: WalCheckpointMode) -> Result<WalCheckpointResult> {
         let statement = format!("PRAGMA wal_checkpoint({})", mode.as_sql());
         let row = sqlx::query(&statement).fetch_one(&self.pool).await?;
         Ok(WalCheckpointResult {
@@ -1629,23 +1626,19 @@ mod tests {
     #[tokio::test]
     async fn checkpoints_wal_and_keeps_database_healthy() {
         let directory = tempfile::tempdir().unwrap();
-        let db = Database::connect(DatabaseConfig::sqlite(directory.path().join("checkpoint.db")))
-            .await
-            .unwrap();
+        let db = Database::connect(DatabaseConfig::sqlite(
+            directory.path().join("checkpoint.db"),
+        ))
+        .await
+        .unwrap();
 
-        let experiment = db
-            .create_experiment("Checkpoint test", None)
-            .await
-            .unwrap();
+        let experiment = db.create_experiment("Checkpoint test", None).await.unwrap();
         let run = db.create_run(&experiment.id, None).await.unwrap();
         db.append_event(&run.id, "checkpoint.test", None)
             .await
             .unwrap();
 
-        let result = db
-            .checkpoint_wal(WalCheckpointMode::Passive)
-            .await
-            .unwrap();
+        let result = db.checkpoint_wal(WalCheckpointMode::Passive).await.unwrap();
         assert!(result.log_frames >= 0);
         assert!(result.checkpointed_frames >= 0);
         assert!(result.checkpointed_frames <= result.log_frames);
