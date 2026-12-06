@@ -45,10 +45,26 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         &serde_json::json!({"00": 0.5, "11": 0.5}),
     ).await?;
     db.complete_run(&run.id).await?;
+
+    let saved_run = db.run(&run.id).await?;
+    let saved_results = db.results(&saved_run.id).await?;
+    println!("{} result record(s)", saved_results.len());
+
     db.close().await;
     Ok(())
 }
 ```
+
+## API overview
+
+- **Experiments:** create, retrieve by ID, and list with limit/offset pagination.
+- **Runs:** create, retrieve by ID, list by experiment, and transition from running to completed, failed, or cancelled.
+- **Events:** append events and retrieve a run's ordered event history.
+- **Results:** append JSON result records and retrieve all results for a run.
+- **Reports:** append serialized report documents with schema ID, schema version, and format; retrieve them by run.
+- **Artifacts:** store binary payloads, list metadata without loading bytes, and retrieve bytes by artifact ID.
+
+List methods use a minimum page size of one when `limit` is zero. Results are ordered newest-first for experiments and runs, and oldest-first for per-run records.
 
 The API is asynchronous. The initial release focuses on SQLite; PostgreSQL is planned as the first server backend.
 
