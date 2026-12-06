@@ -4,9 +4,7 @@
 //! introduced, the database factory in this module can select it so the same
 //! behavioral assertions run against every supported backend.
 
-use quosep_qdb::{
-    Database, DatabaseConfig, QdbError, RunStatus,
-};
+use quosep_qdb::{Database, DatabaseConfig, QdbError, RunStatus};
 use serde_json::json;
 
 async fn connect_sqlite(directory: &tempfile::TempDir, name: &str) -> Database {
@@ -127,24 +125,15 @@ async fn contract_exports_and_imports_an_experiment_without_losing_records() {
         .unwrap();
     source.complete_run(&run.id).await.unwrap();
 
-    let original_snapshot = source
-        .experiment_snapshot(&experiment.id)
-        .await
-        .unwrap();
-    let export_json = source
-        .export_experiment_json(&experiment.id)
-        .await
-        .unwrap();
+    let original_snapshot = source.experiment_snapshot(&experiment.id).await.unwrap();
+    let export_json = source.export_experiment_json(&experiment.id).await.unwrap();
 
     let target_directory = tempfile::tempdir().unwrap();
     let target = connect_sqlite(&target_directory, "target.db").await;
     let imported = target.import_experiment_json(&export_json).await.unwrap();
     assert_eq!(imported, experiment);
 
-    let imported_snapshot = target
-        .experiment_snapshot(&experiment.id)
-        .await
-        .unwrap();
+    let imported_snapshot = target.experiment_snapshot(&experiment.id).await.unwrap();
     assert_eq!(imported_snapshot, original_snapshot);
     assert_eq!(
         target.artifact_data(&artifact.id).await.unwrap(),
@@ -169,17 +158,17 @@ async fn contract_keeps_experiments_and_runs_queryable_after_lifecycle_changes()
         .create_experiment("Alpha experiment", None)
         .await
         .unwrap();
-    let second = db
-        .create_experiment("Beta experiment", None)
-        .await
-        .unwrap();
+    let second = db.create_experiment("Beta experiment", None).await.unwrap();
     let running = db.create_run(&first.id, None).await.unwrap();
     let completed = db.create_run(&first.id, None).await.unwrap();
     db.complete_run(&completed.id).await.unwrap();
 
     assert_eq!(db.experiment(&first.id).await.unwrap(), first);
     assert_eq!(db.experiments(10, 0).await.unwrap().len(), 2);
-    assert_eq!(db.search_experiments("ALPHA", 10, 0).await.unwrap().len(), 1);
+    assert_eq!(
+        db.search_experiments("ALPHA", 10, 0).await.unwrap().len(),
+        1
+    );
     assert_eq!(db.runs(&first.id, 10, 0).await.unwrap().len(), 2);
     assert_eq!(
         db.runs_with_status(&first.id, Some(RunStatus::Running), 10, 0)
@@ -199,7 +188,11 @@ async fn contract_keeps_experiments_and_runs_queryable_after_lifecycle_changes()
             .collect::<Vec<_>>(),
         vec![completed.id.as_str()]
     );
-    assert!(db.search_experiments("missing", 10, 0).await.unwrap().is_empty());
+    assert!(db
+        .search_experiments("missing", 10, 0)
+        .await
+        .unwrap()
+        .is_empty());
     assert_eq!(db.experiment(&second.id).await.unwrap(), second);
 
     db.close().await;
