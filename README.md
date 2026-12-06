@@ -90,7 +90,7 @@ these modules. Completing a run and appending its lifecycle event remain one
 SQLite transaction.
 
 This is an incremental internal boundary, not yet a pluggable multi-backend
-interface: import queries still contain SQLite-specific implementation details. PostgreSQL support will
+interface: SQL dialect, transaction, and connection details remain SQLite-specific. PostgreSQL support will
 require a deliberate query/transaction abstraction rather than treating the
 SQLite adapter as interchangeable today.
 
