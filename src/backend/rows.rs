@@ -6,7 +6,7 @@ use crate::{
     ArtifactRecord, Experiment, QdbError, ReportRecord, Result, ResultRecord, Run, RunStatus,
 };
 
-fn parse_timestamp(value: &str) -> Result<DateTime<Utc>> {
+pub(crate) fn parse_timestamp(value: &str) -> Result<DateTime<Utc>> {
     Ok(DateTime::parse_from_rfc3339(value)
         .map_err(|error| sqlx::Error::Decode(Box::new(error)))?
         .with_timezone(&Utc))
