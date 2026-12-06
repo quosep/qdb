@@ -707,9 +707,7 @@ impl Database {
         for run_snapshot in snapshot.runs {
             let mut artifacts = Vec::with_capacity(run_snapshot.artifacts.len());
             for artifact in run_snapshot.artifacts {
-                let data: Vec<u8> = sqlx::query_scalar(
-                    "SELECT data FROM artifacts WHERE id = ?",
-                )
+                let data: Vec<u8> = sqlx::query_scalar("SELECT data FROM artifacts WHERE id = ?")
                 .bind(&artifact.id)
                 .fetch_one(&mut *tx)
                 .await?;
