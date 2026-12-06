@@ -1196,6 +1196,18 @@ mod tests {
         assert_eq!(run_snapshot.artifacts[0].id, artifact.id);
         assert_eq!(run_snapshot.artifacts[0].size_bytes, bytes.len());
 
+        let export = db.export_experiment(&experiment.id).await.unwrap();
+        assert_eq!(export.format, "quosep.qdb.experiment");
+        assert_eq!(export.version, 1);
+        assert_eq!(export.runs.len(), 1);
+        assert_eq!(
+            BASE64.decode(&export.runs[0].artifacts[0].data_base64).unwrap(),
+            bytes
+        );
+        let export_json = db.export_experiment_json(&experiment.id).await.unwrap();
+        let decoded_export: ExperimentExport = serde_json::from_str(&export_json).unwrap();
+        assert_eq!(decoded_export, export);
+
         let missing_snapshot = db.experiment_snapshot("missing-experiment").await;
         assert!(matches!(
             missing_snapshot,
