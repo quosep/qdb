@@ -1,12 +1,12 @@
 //! SQLite connection and lifecycle adapter.
-use std::ops::Deref;
+use std::{ops::Deref, path::Path};
 
 use sqlx::{
     sqlite::{SqliteConnectOptions, SqlitePoolOptions},
     SqlitePool,
 };
 
-use crate::Result;
+use crate::{Result, WalCheckpointMode, WalCheckpointResult};
 
 /// Owns the SQLite pool and backend-specific initialization.
 #[derive(Debug, Clone)]
@@ -30,6 +30,41 @@ impl SqliteBackend {
         sqlx::migrate!("./migrations").run(&pool).await?;
         Ok(Self { pool })
     }
+    pub(crate) async fn health_check(&self) -> sqlx::Result<(i64, Vec<String>)> {
+        let integrity_messages: Vec<String> = sqlx::query_scalar("PRAGMA integrity_check")
+            .fetch_all(&self.pool)
+            .await?;
+        let schema_version: i64 = sqlx::query_scalar(
+            "SELECT COALESCE(MAX(version), 0) FROM _sqlx_migrations WHERE success = 1",
+        )
+        .fetch_one(&self.pool)
+        .await?;
+        Ok((schema_version, integrity_messages))
+    }
+
+    pub(crate) async fn checkpoint_wal(
+        &self,
+        mode: WalCheckpointMode,
+    ) -> sqlx::Result<WalCheckpointResult> {
+        use sqlx::Row as _;
+        let statement = format!("PRAGMA wal_checkpoint({})", mode.as_sql());
+        let row = sqlx::query(&statement).fetch_one(&self.pool).await?;
+        Ok(WalCheckpointResult {
+            busy: row.try_get::<i64, _>("busy")? != 0,
+            log_frames: row.try_get("log")?,
+            checkpointed_frames: row.try_get("checkpointed")?,
+        })
+    }
+
+    pub(crate) async fn backup_to(&self, destination: &Path) -> sqlx::Result<()> {
+        let destination = destination.to_string_lossy().into_owned();
+        sqlx::query("VACUUM INTO ?")
+            .bind(destination)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
 }
 
 impl Deref for SqliteBackend {
