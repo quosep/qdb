@@ -1402,10 +1402,22 @@ mod tests {
             .experiment_snapshot(&experiment.id)
             .await
             .unwrap();
-        assert_eq!(imported_snapshot.runs.len(), 1);
+        let original_snapshot = db
+            .experiment_snapshot(&experiment.id)
+            .await
+            .unwrap();
+        assert_eq!(imported_snapshot, original_snapshot);
         assert_eq!(
             imported_db.artifact_data(&artifact.id).await.unwrap(),
             bytes
+        );
+        assert_eq!(
+            imported_db.verify_artifact(&artifact.id).await.unwrap(),
+            ArtifactIntegrity {
+                artifact_id: artifact.id.clone(),
+                size_matches: true,
+                checksum_matches: Some(true),
+            }
         );
         assert!(matches!(
             imported_db.import_experiment(&export).await,
