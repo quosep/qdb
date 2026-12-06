@@ -64,6 +64,66 @@ impl SqliteBackend {
             .await?;
         Ok(())
     }
+    pub(crate) async fn validate_backup(source: &Path) -> std::result::Result<i64, String> {
+        let options = SqliteConnectOptions::new()
+            .filename(source)
+            .read_only(true)
+            .foreign_keys(true);
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(options)
+            .await
+            .map_err(|error| error.to_string())?;
+
+        let integrity_messages: Vec<String> = sqlx::query_scalar("PRAGMA integrity_check")
+            .fetch_all(&pool)
+            .await
+            .map_err(|error| error.to_string())?;
+        if integrity_messages != ["ok"] {
+            pool.close().await;
+            return Err(format!(
+                "SQLite integrity check failed: {}",
+                integrity_messages.join("; ")
+            ));
+        }
+
+        let schema_version: i64 = sqlx::query_scalar(
+            "SELECT COALESCE(MAX(version), 0) FROM _sqlx_migrations WHERE success = 1",
+        )
+        .fetch_one(&pool)
+        .await
+        .map_err(|error| format!("missing QDB migration metadata: {error}"))?;
+        pool.close().await;
+        Ok(schema_version)
+    }
+
+    pub(crate) fn latest_schema_version() -> i64 {
+        sqlx::migrate!("./migrations")
+            .iter()
+            .last()
+            .map(|migration| migration.version)
+            .unwrap_or(0)
+    }
+
+    pub(crate) async fn restore_backup(source: &Path, destination: &Path) -> sqlx::Result<()> {
+        let options = SqliteConnectOptions::new()
+            .filename(source)
+            .create_if_missing(false)
+            .foreign_keys(true);
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(options)
+            .await?;
+        let destination = destination.to_string_lossy().into_owned();
+        let result = sqlx::query("VACUUM INTO ?")
+            .bind(destination)
+            .execute(&pool)
+            .await;
+        pool.close().await;
+        result?;
+        Ok(())
+    }
+
 }
 
 impl Deref for SqliteBackend {
