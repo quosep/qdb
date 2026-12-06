@@ -30,6 +30,7 @@ impl SqliteBackend {
         sqlx::migrate!("./migrations").run(&pool).await?;
         Ok(Self { pool })
     }
+
     pub(crate) async fn health_check(&self) -> sqlx::Result<(i64, Vec<String>)> {
         let integrity_messages: Vec<String> = sqlx::query_scalar("PRAGMA integrity_check")
             .fetch_all(&self.pool)
@@ -123,7 +124,6 @@ impl SqliteBackend {
         result?;
         Ok(())
     }
-
 }
 
 impl Deref for SqliteBackend {
