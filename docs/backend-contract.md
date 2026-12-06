@@ -71,6 +71,37 @@ SQLite's integer and timestamp representations must not dictate PostgreSQL's
 physical column types. Normalize values at the backend boundary into the
 existing QDB domain types.
 
+## PostgreSQL schema baseline
+
+The initial PostgreSQL DDL is kept separately from the SQLite SQLx migration
+directory in `migrations/postgres/`. It is a schema baseline only; the current
+SQLite-only `Database::connect` path does not apply these files.
+
+The PostgreSQL migrations preserve the same logical tables, identifiers,
+foreign-key ownership, status constraints, and lookup indexes as SQLite:
+
+| Logical value | SQLite representation | PostgreSQL representation |
+| --- | --- | --- |
+| QDB identifiers | `TEXT` UUID strings | `TEXT` UUID strings |
+| JSON documents and payloads | `TEXT` containing JSON | `JSONB` |
+| UTC timestamps | RFC 3339 `TEXT` | `TIMESTAMPTZ` |
+| Event sequence | `INTEGER AUTOINCREMENT` | `BIGINT GENERATED ALWAYS AS IDENTITY` |
+| Artifact bytes | `BLOB` | `BYTEA` |
+| Artifact size | non-negative `INTEGER` | non-negative `BIGINT` |
+
+The PostgreSQL adapter must bind JSON values as JSONB and decode them into
+`serde_json::Value`; it must not assume JSONB has SQLite's textual storage
+representation. Bind timestamps as UTC `DateTime<Utc>` values and normalize
+decoded values to UTC. Event sequence values are database-local ordering keys
+and are regenerated during import, just as they are in SQLite.
+
+The PostgreSQL migration set is versioned independently but currently mirrors
+the logical two-step SQLite history: `0001_initial.sql` creates the core
+tables, and `0002_artifact_size.sql` adds and backfills artifact byte lengths.
+Before enabling PostgreSQL, add automated migration tests against a real
+PostgreSQL service and verify both a fresh install and an upgrade from version
+1. The SQL files are not yet wired into a runtime migrator or CI service.
+
 ## PostgreSQL implementation acceptance criteria
 
 A PostgreSQL backend is ready only when:
