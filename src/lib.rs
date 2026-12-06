@@ -9,6 +9,7 @@ use std::path::Path;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 use sqlx::{
     sqlite::{SqliteConnectOptions, SqlitePoolOptions},
     SqlitePool,
@@ -142,6 +143,15 @@ pub struct ArtifactRecord {
     pub checksum: Option<String>,
     pub size_bytes: usize,
     pub created_at: DateTime<Utc>,
+}
+
+/// Integrity checks for an artifact's stored bytes and optional SHA-256 checksum.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ArtifactIntegrity {
+    pub artifact_id: String,
+    pub size_matches: bool,
+    /// `None` when no `sha256:<hex>` checksum was stored.
+    pub checksum_matches: Option<bool>,
 }
 
 impl Database {
@@ -654,6 +664,96 @@ impl Database {
         rows.iter().map(artifact_from_row).collect()
     }
 
+    /// Search artifact metadata across all runs.
+    ///
+    /// The name filter is a case-insensitive literal substring; media type is an
+    /// exact match. Results are newest first. Pass `None` to ignore a filter.
+    pub async fn search_artifacts(
+        &self,
+        name_query: Option<&str>,
+        media_type: Option<&str>,
+        limit: u32,
+        offset: u32,
+    ) -> Result<Vec<ArtifactRecord>> {
+        let escaped = name_query.map(|query| {
+            query
+                .replace('!', "!!")
+                .replace('%', "!%")
+                .replace('_', "!_")
+        });
+        let pattern = escaped.map(|query| format!("%{query}%"));
+        let rows = match (pattern, media_type) {
+            (Some(pattern), Some(media_type)) => {
+                sqlx::query(
+                    "SELECT id, run_id, name, media_type, checksum, length(data) AS size_bytes, created_at FROM artifacts WHERE name LIKE ? ESCAPE '!' COLLATE NOCASE AND media_type = ? ORDER BY created_at DESC, id LIMIT ? OFFSET ?",
+                )
+                .bind(pattern)
+                .bind(media_type)
+                .bind(i64::from(limit.max(1)))
+                .bind(i64::from(offset))
+                .fetch_all(&self.pool)
+                .await?
+            }
+            (Some(pattern), None) => {
+                sqlx::query(
+                    "SELECT id, run_id, name, media_type, checksum, length(data) AS size_bytes, created_at FROM artifacts WHERE name LIKE ? ESCAPE '!' COLLATE NOCASE ORDER BY created_at DESC, id LIMIT ? OFFSET ?",
+                )
+                .bind(pattern)
+                .bind(i64::from(limit.max(1)))
+                .bind(i64::from(offset))
+                .fetch_all(&self.pool)
+                .await?
+            }
+            (None, Some(media_type)) => {
+                sqlx::query(
+                    "SELECT id, run_id, name, media_type, checksum, length(data) AS size_bytes, created_at FROM artifacts WHERE media_type = ? ORDER BY created_at DESC, id LIMIT ? OFFSET ?",
+                )
+                .bind(media_type)
+                .bind(i64::from(limit.max(1)))
+                .bind(i64::from(offset))
+                .fetch_all(&self.pool)
+                .await?
+            }
+            (None, None) => {
+                sqlx::query(
+                    "SELECT id, run_id, name, media_type, checksum, length(data) AS size_bytes, created_at FROM artifacts ORDER BY created_at DESC, id LIMIT ? OFFSET ?",
+                )
+                .bind(i64::from(limit.max(1)))
+                .bind(i64::from(offset))
+                .fetch_all(&self.pool)
+                .await?
+            }
+        };
+
+        rows.iter().map(artifact_from_row).collect()
+    }
+
+    /// Check an artifact's byte length and, when available, its SHA-256 checksum.
+    ///
+    /// Checksums use the canonical `sha256:<lowercase-hex>` representation.
+    /// A missing or non-SHA-256 checksum is reported as `None`, not as a failure.
+    pub async fn verify_artifact(&self, artifact_id: &str) -> Result<ArtifactIntegrity> {
+        let row = sqlx::query(
+            "SELECT checksum, length(data) AS size_bytes, data FROM artifacts WHERE id = ?",
+        )
+        .bind(artifact_id)
+        .fetch_one(&self.pool)
+        .await?;
+        let checksum: Option<String> = sqlx::Row::try_get(&row, "checksum")?;
+        let stored_size: i64 = sqlx::Row::try_get(&row, "size_bytes")?;
+        let data: Vec<u8> = sqlx::Row::try_get(&row, "data")?;
+        let checksum_matches = checksum
+            .as_deref()
+            .and_then(|value| value.strip_prefix("sha256:"))
+            .map(|expected| format!("{:x}", Sha256::digest(&data)) == expected);
+
+        Ok(ArtifactIntegrity {
+            artifact_id: artifact_id.to_owned(),
+            size_matches: usize::try_from(stored_size).ok() == Some(data.len()),
+            checksum_matches,
+        })
+    }
+
     /// Mark a running run as cancelled.
     pub async fn cancel_run(&self, run_id: &str) -> Result<()> {
         self.finish_run(run_id, RunStatus::Cancelled).await
@@ -777,17 +877,33 @@ mod tests {
             .unwrap();
 
         let bytes = b"artifact bytes";
+        let checksum = format!("sha256:{:x}", Sha256::digest(bytes));
         let artifact = db
             .store_artifact(
                 &run.id,
                 "trace.bin",
                 "application/octet-stream",
-                None,
+                Some(&checksum),
                 bytes,
             )
             .await
             .unwrap();
         assert_eq!(db.artifact_data(&artifact.id).await.unwrap(), bytes);
+        let integrity = db.verify_artifact(&artifact.id).await.unwrap();
+        assert!(integrity.size_matches);
+        assert_eq!(integrity.checksum_matches, Some(true));
+        assert_eq!(
+            db.search_artifacts(Some("TRACE"), Some("application/octet-stream"), 10, 0)
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
+        assert!(db
+            .search_artifacts(Some("missing"), None, 10, 0)
+            .await
+            .unwrap()
+            .is_empty());
 
         let loaded_experiment = db.experiment(&experiment.id).await.unwrap();
         assert_eq!(loaded_experiment.name, "Bell state");
