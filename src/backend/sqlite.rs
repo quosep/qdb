@@ -64,7 +64,6 @@ impl SqliteBackend {
             .await?;
         Ok(())
     }
-
 }
 
 impl Deref for SqliteBackend {
