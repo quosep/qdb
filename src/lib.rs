@@ -1597,3 +1597,45 @@ mod tests {
         invalid_export.runs[0].artifacts[0].data_base64 = BASE64.encode(b"tampered");
         assert!(matches!(
             invalid_db.import_experiment(&invalid_export).await,
+
+            Err(QdbError::InvalidExport(_))
+        ));
+        assert!(matches!(
+            invalid_db.experiment(&experiment.id).await,
+            Err(QdbError::ExperimentNotFound(_))
+        ));
+
+        let mut unsupported_format = export.clone();
+        unsupported_format.format = "other.format".to_owned();
+        assert!(matches!(
+            invalid_db.import_experiment(&unsupported_format).await,
+            Err(QdbError::InvalidExport(_))
+        ));
+
+        let mut unsupported_version = export.clone();
+        unsupported_version.version = 2;
+        assert!(matches!(
+            invalid_db.import_experiment(&unsupported_version).await,
+            Err(QdbError::InvalidExport(_))
+        ));
+
+        let mut mismatched_run = export.clone();
+        mismatched_run.runs[0].run.experiment_id = "another-experiment".to_owned();
+        assert!(matches!(
+            invalid_db.import_experiment(&mismatched_run).await,
+            Err(QdbError::InvalidExport(_))
+        ));
+        assert!(matches!(
+            invalid_db.experiment(&experiment.id).await,
+            Err(QdbError::ExperimentNotFound(_))
+        ));
+        invalid_db.close().await;
+
+        let missing_snapshot = db.experiment_snapshot("missing-experiment").await;
+        assert!(matches!(
+            missing_snapshot,
+            Err(QdbError::ExperimentNotFound(_))
+        ));
+        db.close().await;
+    }
+}
