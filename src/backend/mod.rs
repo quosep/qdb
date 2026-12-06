@@ -5,6 +5,7 @@ mod experiments;
 mod records;
 mod rows;
 mod runs;
+mod snapshots;
 mod sqlite;
 
 pub(crate) use sqlite::SqliteBackend;
