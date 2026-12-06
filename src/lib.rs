@@ -1381,6 +1381,53 @@ mod tests {
         let decoded_export: ExperimentExport = serde_json::from_str(&export_json).unwrap();
         assert_eq!(decoded_export, export);
 
+        let import_directory = tempfile::tempdir().unwrap();
+        let imported_db = Database::connect(DatabaseConfig::sqlite(
+            import_directory.path().join("imported.db"),
+        ))
+        .await
+        .unwrap();
+        let imported_experiment = imported_db
+            .import_experiment_json(&export_json)
+            .await
+            .unwrap();
+        assert_eq!(imported_experiment.id, experiment.id);
+        let imported_snapshot = imported_db
+            .experiment_snapshot(&experiment.id)
+            .await
+            .unwrap();
+        assert_eq!(imported_snapshot.runs.len(), 1);
+        assert_eq!(
+            imported_db
+                .artifact_data(&artifact.id)
+                .await
+                .unwrap(),
+            bytes
+        );
+        assert!(matches!(
+            imported_db.import_experiment(&export).await,
+            Err(QdbError::Database(_))
+        ));
+        imported_db.close().await;
+
+        let invalid_directory = tempfile::tempdir().unwrap();
+        let invalid_db = Database::connect(DatabaseConfig::sqlite(
+            invalid_directory.path().join("invalid.db"),
+        ))
+        .await
+        .unwrap();
+        let mut invalid_export = export.clone();
+        invalid_export.runs[0].artifacts[0].data_base64 = BASE64.encode(b"tampered");
+        assert!(matches!(
+            invalid_db.import_experiment(&invalid_export).await,
+            Err(QdbError::InvalidExport(_))
+        ));
+        assert!(matches!(
+            invalid_db.experiment(&experiment.id).await,
+            Err(QdbError::ExperimentNotFound(_))
+        ));
+        invalid_db.close().await;
+
         let missing_snapshot = db.experiment_snapshot("missing-experiment").await;
         assert!(matches!(
             missing_snapshot,
