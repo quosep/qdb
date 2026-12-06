@@ -8,9 +8,8 @@ use std::path::Path;
 
 mod backend;
 use backend::{
-    artifact_from_row, experiment_from_row, parse_timestamp, report_from_row, result_from_row,
-    run_from_row,
-    SqliteBackend, SqliteTransaction,
+    artifact_from_row, experiment_from_row, report_from_row, result_from_row, run_from_row,
+    SqliteBackend,
 };
 
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
