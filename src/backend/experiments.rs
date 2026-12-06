@@ -1,10 +1,9 @@
 //! SQLite experiment persistence queries.
 use chrono::Utc;
-use sqlx::Row as _;
 use uuid::Uuid;
 
-use crate::{experiment_from_row, Experiment, QdbError, Result};
 use super::SqliteBackend;
+use crate::{experiment_from_row, Experiment, QdbError, Result};
 
 impl SqliteBackend {
     pub(crate) async fn create_experiment(
