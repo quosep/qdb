@@ -51,8 +51,7 @@ async fn postgres_migrations_support_fresh_install_and_v1_upgrade() {
         .execute(&mut fresh)
         .await
         .expect("apply initial migration");
-    fresh
-        sqlx::raw_sql(ARTIFACT_SIZE)
+    sqlx::raw_sql(ARTIFACT_SIZE)
         .execute(&mut fresh)
         .await
         .expect("apply artifact-size migration");
@@ -67,8 +66,7 @@ async fn postgres_migrations_support_fresh_install_and_v1_upgrade() {
 
     create_schema(&admin, "qdb_migration_upgrade").await;
     let mut upgrade = connect_schema(&url, "qdb_migration_upgrade").await;
-    upgrade
-        sqlx::raw_sql(INITIAL)
+    sqlx::raw_sql(INITIAL)
         .execute(&mut upgrade)
         .await
         .expect("apply version-one schema");
@@ -90,18 +88,15 @@ async fn postgres_migrations_support_fresh_install_and_v1_upgrade() {
         )
         .await
         .expect("insert pre-upgrade artifact");
-    upgrade
-        sqlx::raw_sql(ARTIFACT_SIZE)
+    sqlx::raw_sql(ARTIFACT_SIZE)
         .execute(&mut upgrade)
         .await
         .expect("apply version-two migration");
 
-    let size: i64 = sqlx::query_scalar(
-        "SELECT size_bytes FROM artifacts WHERE id = 'artifact'",
-    )
-    .fetch_one(&mut upgrade)
-    .await
-    .expect("read backfilled artifact size");
+    let size: i64 = sqlx::query_scalar("SELECT size_bytes FROM artifacts WHERE id = 'artifact'")
+        .fetch_one(&mut upgrade)
+        .await
+        .expect("read backfilled artifact size");
     assert_eq!(size, 4, "upgrade must backfill existing artifact bytes");
 
     let non_negative_constraint: bool = sqlx::query_scalar(
