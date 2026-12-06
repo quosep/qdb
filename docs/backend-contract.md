@@ -1,0 +1,88 @@
+# Backend contract
+
+QDB currently has one concrete backend: SQLite. The modules under
+`src/backend/` are an internal separation of SQLite queries, not a
+multi-backend abstraction. This document records the boundary to implement
+when PostgreSQL is introduced; it does not claim that PostgreSQL is already
+supported.
+
+## Facade and backend boundary
+
+Keep `Database` as the stable public facade. Its methods should describe QDB
+operations in domain terms and should not expose SQLx pools, connections,
+transactions, row types, SQL fragments, or driver-specific configuration.
+
+When a second backend is implemented, use an internal asynchronous
+`DatabaseBackend` contract behind the facade. The contract should cover the
+domain operations currently exposed by `Database`:
+
+- experiment creation, lookup, listing, and search;
+- run creation, lookup, listing, and status filtering;
+- event append and ordered retrieval, including atomic run finalization;
+- result and report persistence and retrieval;
+- artifact persistence, metadata search, byte retrieval, and integrity checks;
+- consistent snapshots, export, and transactional import;
+- backend-neutral health reporting where the backend can provide it.
+
+The backend owns each operation's transaction. In particular, run status
+transitions and their lifecycle events must remain atomic, as must an entire
+experiment import. Snapshot and export reads must retain their documented
+consistent-view guarantees. Do not expose a transaction handle to callers or
+attempt to share a SQLx transaction between different database drivers.
+
+An async trait object (with `async-trait`) is a reasonable implementation
+once SQLite and PostgreSQL both exist. Until then, do not add a trait that has
+only one implementation merely to create an appearance of pluggability. The
+current `SqliteBackend` and its operation modules are the migration seam.
+
+## Driver-specific capabilities
+
+WAL checkpointing, SQLite integrity pragmas, and `VACUUM INTO` backup/restore
+are SQLite capabilities, not universal database operations. Keep them out of
+the common backend contract. When another backend is added, expose its
+maintenance features through backend-specific capabilities rather than
+inventing misleading cross-database equivalents.
+
+The current public SQLite maintenance methods are part of the initial API.
+Preserve their behavior for SQLite. Before adding a non-SQLite backend, decide
+how those methods behave for that backend (for example, an explicit
+unsupported-capability error or a backend-specific maintenance API); do not
+silently emulate SQLite semantics.
+
+## Configuration and migrations
+
+Represent backend selection explicitly in `DatabaseConfig`. SQLite settings
+remain a file path and pool limit. PostgreSQL settings should be a connection
+URL or structured connection options plus a pool limit. Never include
+credentials in `Debug` output or error messages.
+
+Keep migrations backend-specific, with equivalent logical schema and
+constraints rather than trying to share dialect-specific SQL files. Preserve
+the domain invariants across both schemas:
+
+- foreign-key ownership from runs to experiments and records to runs;
+- stable IDs and timestamps across export/import;
+- ordered event history;
+- append-oriented result, report, and event records;
+- artifact byte length and optional checksum integrity;
+- transactionally complete imports and atomic run finalization.
+
+SQLite's integer and timestamp representations must not dictate PostgreSQL's
+physical column types. Normalize values at the backend boundary into the
+existing QDB domain types.
+
+## PostgreSQL implementation acceptance criteria
+
+A PostgreSQL backend is ready only when:
+
+1. it implements the same domain contract without leaking driver types;
+2. the full shared behavior test suite runs against both SQLite and
+   PostgreSQL;
+3. transaction and ordering guarantees above are covered by tests;
+4. migrations are tested from an empty database and from the previous schema
+   version;
+5. export/import interoperability is tested in both directions;
+6. SQLite-only maintenance APIs have explicit, documented behavior when
+   PostgreSQL is selected.
+
+Until these conditions are met, SQLite remains the only supported backend.
