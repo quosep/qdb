@@ -1364,7 +1364,8 @@ mod tests {
             .unwrap();
         let restored_experiment = backup.experiment(&experiment.id).await.unwrap();
         assert_eq!(restored_experiment, experiment);
-        assert_eq!(backup.results(&run.id).await.unwrap()[0].payload["value"],
+        assert_eq!(
+            backup.results(&run.id).await.unwrap()[0].payload["value"],
             42
         );
         let artifact = backup.artifacts(&run.id).await.unwrap().remove(0);
