@@ -642,6 +642,7 @@ fn validate_new_backup_destination(destination: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 
     #[tokio::test]
     async fn creates_consistent_sqlite_backup_and_rejects_existing_destination() {
