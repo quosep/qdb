@@ -734,9 +734,7 @@ impl Database {
     /// Checksums use the canonical `sha256:<lowercase-hex>` representation.
     /// A missing or non-SHA-256 checksum is reported as `None`, not as a failure.
     pub async fn verify_artifact(&self, artifact_id: &str) -> Result<ArtifactIntegrity> {
-        let row = sqlx::query(
-            "SELECT checksum, size_bytes, data FROM artifacts WHERE id = ?",
-        )
+        let row = sqlx::query("SELECT checksum, size_bytes, data FROM artifacts WHERE id = ?")
         .bind(artifact_id)
         .fetch_one(&self.pool)
         .await?;
