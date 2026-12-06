@@ -283,53 +283,21 @@ impl Database {
     }
 
     /// Check SQLite page/index integrity and report the current migration version.
-    ///
-    /// This runs SQLite's full integrity_check pragma, which may take time on
-    /// large databases. It does not modify stored records.
     pub async fn health_check(&self) -> Result<DatabaseHealth> {
-        let integrity_messages: Vec<String> = sqlx::query_scalar("PRAGMA integrity_check")
-            .fetch_all(&*self.pool)
-            .await?;
-        let schema_version: i64 = sqlx::query_scalar(
-            "SELECT COALESCE(MAX(version), 0) FROM _sqlx_migrations WHERE success = 1",
-        )
-        .fetch_one(&*self.pool)
-        .await?;
-
-        Ok(DatabaseHealth {
-            schema_version,
-            integrity_messages,
-        })
+        let (schema_version, integrity_messages) = self.pool.health_check().await?;
+        Ok(DatabaseHealth { schema_version, integrity_messages })
     }
 
     /// Checkpoint the SQLite write-ahead log.
-    ///
-    /// Passive mode never waits for readers or writers. Full, Restart, and
-    /// Truncate modes may wait for other connections to release their locks.
     pub async fn checkpoint_wal(&self, mode: WalCheckpointMode) -> Result<WalCheckpointResult> {
-        let statement = format!("PRAGMA wal_checkpoint({})", mode.as_sql());
-        let row = sqlx::query(&statement).fetch_one(&*self.pool).await?;
-        Ok(WalCheckpointResult {
-            busy: sqlx::Row::try_get::<i64, _>(&row, "busy")? != 0,
-            log_frames: sqlx::Row::try_get(&row, "log")?,
-            checkpointed_frames: sqlx::Row::try_get(&row, "checkpointed")?,
-        })
+        Ok(self.pool.checkpoint_wal(mode).await?)
     }
 
     /// Create a consistent SQLite snapshot at a new database file.
-    ///
-    /// SQLite's VACUUM INTO command includes committed WAL contents and creates
-    /// a standalone backup. The destination must not already exist.
     pub async fn backup_to(&self, destination: impl AsRef<Path>) -> Result<()> {
         let destination = destination.as_ref();
         validate_new_backup_destination(destination)?;
-        let destination = destination.to_string_lossy().into_owned();
-
-        sqlx::query("VACUUM INTO ?")
-            .bind(destination)
-            .execute(&*self.pool)
-            .await?;
-
+        self.pool.backup_to(destination).await?;
         Ok(())
     }
 
