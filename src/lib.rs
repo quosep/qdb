@@ -17,7 +17,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use sqlx::{
     sqlite::{SqliteConnectOptions, SqlitePoolOptions},
-    Sqlite, SqlitePool, Transaction,
+    Sqlite, Transaction,
 };
 use uuid::Uuid;
 
