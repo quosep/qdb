@@ -326,11 +326,10 @@ impl Database {
             .await
             .map_err(|error| QdbError::InvalidBackup(error.to_string()))?;
 
-        let integrity_messages: Vec<String> =
-            sqlx::query_scalar("PRAGMA integrity_check")
-                .fetch_all(&validation_pool)
-                .await
-                .map_err(|error| QdbError::InvalidBackup(error.to_string()))?;
+        let integrity_messages: Vec<String> = sqlx::query_scalar("PRAGMA integrity_check")
+            .fetch_all(&validation_pool)
+            .await
+            .map_err(|error| QdbError::InvalidBackup(error.to_string()))?;
         if integrity_messages != ["ok"] {
             validation_pool.close().await;
             return Err(QdbError::InvalidBackup(format!(
@@ -1524,7 +1523,9 @@ mod tests {
             .await
             .unwrap();
         let run = db.create_run(&experiment.id, None).await.unwrap();
-        db.append_event(&run.id, "restore.test", None).await.unwrap();
+        db.append_event(&run.id, "restore.test", None)
+            .await
+            .unwrap();
         db.store_result(&run.id, "answer", &serde_json::json!({"value": 42}))
             .await
             .unwrap();
