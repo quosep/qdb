@@ -117,10 +117,7 @@ impl SqliteBackend {
         Ok(snapshot)
     }
 
-    pub(crate) async fn export_experiment(
-        &self,
-        experiment_id: &str,
-    ) -> Result<ExperimentExport> {
+    pub(crate) async fn export_experiment(&self, experiment_id: &str) -> Result<ExperimentExport> {
         let mut tx = self.begin().await?;
         let snapshot = Self::load_experiment_snapshot(&mut tx, experiment_id).await?;
         let mut runs = Vec::with_capacity(snapshot.runs.len());
