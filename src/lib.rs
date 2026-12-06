@@ -7,7 +7,7 @@
 use std::path::Path;
 
 mod backend;
-use backend::SqliteBackend;
+use backend::{SqliteBackend, SqliteTransaction};
 
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 
@@ -15,7 +15,6 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use sqlx::{Sqlite, Transaction};
 use uuid::Uuid;
 
 pub use sqlx::Error as SqlxError;
@@ -438,7 +437,7 @@ impl Database {
         let now = Utc::now();
         let payload = payload.cloned().unwrap_or(Value::Null);
         let encoded = serde_json::to_string(&payload)?;
-        let mut tx = self.pool.pool().begin().await?;
+        let mut tx = self.pool.begin().await?;
 
         let row = sqlx::query(
             "INSERT INTO events (id, run_id, event_type, payload_json, occurred_at) VALUES (?, ?, ?, ?, ?) RETURNING sequence",
@@ -585,7 +584,7 @@ impl Database {
 
     async fn finish_run(&self, run_id: &str, status: RunStatus) -> Result<()> {
         let now = Utc::now();
-        let mut tx = self.pool.pool().begin().await?;
+        let mut tx = self.pool.begin().await?;
         let result = sqlx::query(
             "UPDATE runs SET status = ?, completed_at = ? WHERE id = ? AND status = 'running'",
         )
@@ -671,7 +670,7 @@ impl Database {
             )));
         }
 
-        let mut tx = self.pool.pool().begin().await?;
+        let mut tx = self.pool.begin().await?;
         let experiment = &export.experiment;
         sqlx::query(
             "INSERT INTO experiments (id, name, description, metadata_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
@@ -836,7 +835,7 @@ impl Database {
     /// standard base64 so the export is self-contained and portable. Metadata
     /// and artifact bytes are read in one transaction.
     pub async fn export_experiment(&self, experiment_id: &str) -> Result<ExperimentExport> {
-        let mut tx = self.pool.pool().begin().await?;
+        let mut tx = self.pool.begin().await?;
         let snapshot = Self::load_experiment_snapshot(&mut tx, experiment_id).await?;
         let mut runs = Vec::with_capacity(snapshot.runs.len());
 
@@ -885,14 +884,14 @@ impl Database {
     /// Runs are newest first; records within each run retain their normal
     /// chronological ordering. Artifact bytes are not loaded.
     pub async fn experiment_snapshot(&self, experiment_id: &str) -> Result<ExperimentSnapshot> {
-        let mut tx = self.pool.pool().begin().await?;
+        let mut tx = self.pool.begin().await?;
         let snapshot = Self::load_experiment_snapshot(&mut tx, experiment_id).await?;
         tx.commit().await?;
         Ok(snapshot)
     }
 
     async fn load_experiment_snapshot(
-        tx: &mut Transaction<'_, Sqlite>,
+        tx: &mut SqliteTransaction<'_>,
         experiment_id: &str,
     ) -> Result<ExperimentSnapshot> {
         let experiment_row = sqlx::query(
