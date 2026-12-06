@@ -460,6 +460,28 @@ impl Database {
         rows.iter().map(experiment_from_row).collect()
     }
 
+    /// Search experiments by a case-insensitive substring of their name.
+    ///
+    /// An empty query matches every experiment. Results are newest first.
+    pub async fn search_experiments(
+        &self,
+        name_query: &str,
+        limit: u32,
+        offset: u32,
+    ) -> Result<Vec<Experiment>> {
+        let pattern = format!("%{}%", name_query);
+        let rows = sqlx::query(
+            "SELECT id, name, description, metadata_json, created_at, updated_at FROM experiments WHERE name LIKE ? COLLATE NOCASE ORDER BY created_at DESC, id LIMIT ? OFFSET ?",
+        )
+        .bind(pattern)
+        .bind(i64::from(limit.max(1)))
+        .bind(i64::from(offset))
+        .fetch_all(&self.pool)
+        .await?;
+
+        rows.iter().map(experiment_from_row).collect()
+    }
+
     /// Retrieve a run by its identifier.
     pub async fn run(&self, run_id: &str) -> Result<Run> {
         let row = sqlx::query(
@@ -486,12 +508,62 @@ impl Database {
         rows.iter().map(run_from_row).collect()
     }
 
+    /// List runs for an experiment, optionally restricted to one status.
+    ///
+    /// Results are newest first. Pass `None` to include every status.
+    pub async fn runs_with_status(
+        &self,
+        experiment_id: &str,
+        status: Option<RunStatus>,
+        limit: u32,
+        offset: u32,
+    ) -> Result<Vec<Run>> {
+        let rows = match status {
+            Some(status) => {
+                sqlx::query(
+                    "SELECT id, experiment_id, status, config_json, started_at, completed_at FROM runs WHERE experiment_id = ? AND status = ? ORDER BY started_at DESC, id LIMIT ? OFFSET ?",
+                )
+                .bind(experiment_id)
+                .bind(status.as_str())
+                .bind(i64::from(limit.max(1)))
+                .bind(i64::from(offset))
+                .fetch_all(&self.pool)
+                .await?
+            }
+            None => {
+                sqlx::query(
+                    "SELECT id, experiment_id, status, config_json, started_at, completed_at FROM runs WHERE experiment_id = ? ORDER BY started_at DESC, id LIMIT ? OFFSET ?",
+                )
+                .bind(experiment_id)
+                .bind(i64::from(limit.max(1)))
+                .bind(i64::from(offset))
+                .fetch_all(&self.pool)
+                .await?
+            }
+        };
+
+        rows.iter().map(run_from_row).collect()
+    }
+
     /// Retrieve all JSON results for a run, oldest first.
     pub async fn results(&self, run_id: &str) -> Result<Vec<ResultRecord>> {
         let rows = sqlx::query(
             "SELECT id, run_id, name, payload_json, created_at FROM results WHERE run_id = ? ORDER BY created_at, id",
         )
         .bind(run_id)
+        .fetch_all(&self.pool)
+        .await?;
+
+        rows.iter().map(result_from_row).collect()
+    }
+
+    /// Retrieve result records with an exact name match, oldest first.
+    pub async fn results_named(&self, run_id: &str, name: &str) -> Result<Vec<ResultRecord>> {
+        let rows = sqlx::query(
+            "SELECT id, run_id, name, payload_json, created_at FROM results WHERE run_id = ? AND name = ? ORDER BY created_at, id",
+        )
+        .bind(run_id)
+        .bind(name)
         .fetch_all(&self.pool)
         .await?;
 
@@ -668,6 +740,20 @@ mod tests {
             db.artifacts(&run.id).await.unwrap()[0].size_bytes,
             bytes.len()
         );
+
+        assert_eq!(db.search_experiments("bell", 10, 0).await.unwrap().len(), 1);
+        assert_eq!(
+            db.runs_with_status(&experiment.id, Some(RunStatus::Running), 10, 0)
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(
+            db.results_named(&run.id, "measurement").await.unwrap().len(),
+            1
+        );
+        assert!(db.results_named(&run.id, "missing").await.unwrap().is_empty());
 
         db.complete_run(&run.id).await.unwrap();
         assert!(matches!(
