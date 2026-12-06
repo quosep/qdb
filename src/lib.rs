@@ -297,7 +297,8 @@ impl Database {
         let destination = destination.as_ref();
         validate_new_backup_destination(destination)?;
         self.pool.backup_to(destination).await?;
-        Ok(())    }
+        Ok(())
+    }
 
     /// Restore a standalone QDB backup into a new database file.
     ///
@@ -594,7 +595,8 @@ impl Database {
         media_type: Option<&str>,
         limit: u32,
         offset: u32,
-    ) -> Result<Vec<ArtifactRecord>> {        self.pool
+    ) -> Result<Vec<ArtifactRecord>> {
+        self.pool
             .search_artifacts(name_query, media_type, limit, offset)
             .await
     }
@@ -993,3 +995,55 @@ mod tests {
             Err(QdbError::Database(_))
         ));
         imported_db.close().await;
+
+        let invalid_directory = tempfile::tempdir().unwrap();
+        let invalid_db = Database::connect(DatabaseConfig::sqlite(
+            invalid_directory.path().join("invalid.db"),
+        ))
+        .await
+        .unwrap();
+        let mut invalid_export = export.clone();
+        invalid_export.runs[0].artifacts[0].data_base64 = BASE64.encode(b"tampered");
+        assert!(matches!(
+            invalid_db.import_experiment(&invalid_export).await,
+            Err(QdbError::InvalidExport(_))
+        ));
+        assert!(matches!(
+            invalid_db.experiment(&experiment.id).await,
+            Err(QdbError::ExperimentNotFound(_))
+        ));
+
+        let mut unsupported_format = export.clone();
+        unsupported_format.format = "other.format".to_owned();
+        assert!(matches!(
+            invalid_db.import_experiment(&unsupported_format).await,
+            Err(QdbError::InvalidExport(_))
+        ));
+
+        let mut unsupported_version = export.clone();
+        unsupported_version.version = 2;
+        assert!(matches!(
+            invalid_db.import_experiment(&unsupported_version).await,
+            Err(QdbError::InvalidExport(_))
+        ));
+
+        let mut mismatched_run = export.clone();
+        mismatched_run.runs[0].run.experiment_id = "another-experiment".to_owned();
+        assert!(matches!(
+            invalid_db.import_experiment(&mismatched_run).await,
+            Err(QdbError::InvalidExport(_))
+        ));
+        assert!(matches!(
+            invalid_db.experiment(&experiment.id).await,
+            Err(QdbError::ExperimentNotFound(_))
+        ));
+        invalid_db.close().await;
+
+        let missing_snapshot = db.experiment_snapshot("missing-experiment").await;
+        assert!(matches!(
+            missing_snapshot,
+            Err(QdbError::ExperimentNotFound(_))
+        ));
+        db.close().await;
+    }
+}
