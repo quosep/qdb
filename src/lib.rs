@@ -8,7 +8,8 @@ use std::path::Path;
 
 mod backend;
 use backend::{
-    artifact_from_row, experiment_from_row, report_from_row, result_from_row, run_from_row,
+    artifact_from_row, experiment_from_row, parse_timestamp, report_from_row, result_from_row,
+    run_from_row,
     SqliteBackend, SqliteTransaction,
 };
 
@@ -18,7 +19,6 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use uuid::Uuid;
 
 pub use sqlx::Error as SqlxError;
 
