@@ -84,7 +84,7 @@ mod tests {
         };
 
         let admin_options = PgConnectOptions::from_str(&url).expect("parse test URL");
-        let schema = format!("qdb_runtime_{}", uuid::Uuid::new_v4().simple());
+        let schema = "qdb_runtime_test";
         let mut admin = sqlx::PgConnection::connect_with(&admin_options)
             .await
             .expect("connect PostgreSQL test service");
@@ -93,7 +93,7 @@ mod tests {
             .await
             .expect("create isolated runtime schema");
 
-        let options = admin_options.options([("search_path", schema.as_str())]);
+        let options = admin_options.options([("search_path", schema)]);
         let backend = PostgresBackend::connect_with(options, 2)
             .await
             .expect("connect backend and apply migrations");
