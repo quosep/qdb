@@ -57,7 +57,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ## API overview
 
-- **Experiments:** create, retrieve by ID, list with limit/offset pagination, and search names by case-insensitive substring.
+- **Experiments:** create, retrieve by ID, list with limit/offset pagination, search names by case-insensitive substring, and export an experiment-level snapshot containing its runs and associated records.
 - **Runs:** create, retrieve by ID, list by experiment, filter by status, and transition from running to completed, failed, or cancelled.
 - **Events:** append events and retrieve a run's ordered event history.
 - **Results:** append JSON result records, retrieve all results for a run, or retrieve records by exact name.
@@ -66,7 +66,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 List methods use a minimum page size of one when `limit` is zero. Results are ordered newest-first for experiments and runs, and oldest-first for per-run records. Experiment name search uses a case-insensitive substring match; result-name lookup uses an exact match. Report search accepts optional exact-match schema ID and format filters. Artifact search treats the name as a case-insensitive literal substring and media type as an exact match. Artifact checksum verification recognizes the `sha256:<lowercase-hex>` format; checksums in other formats are reported as unverifiable rather than mismatched.
 
-The API is asynchronous. The initial release focuses on SQLite; PostgreSQL is planned as the first server backend.
+The `experiment_snapshot` API gathers each run's events, results, reports, and artifact metadata under its experiment. Artifact bytes are deliberately excluded and remain available through `artifact_data`, avoiding eager loading of potentially large binary data. The aggregate currently performs multiple reads, so concurrent writes may be reflected at slightly different points in time; it is intended as a convenient research-data view rather than an atomic database export. The API is asynchronous. The initial release focuses on SQLite; PostgreSQL is planned as the first server backend.
 
 ## Development
 
