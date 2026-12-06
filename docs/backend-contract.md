@@ -104,8 +104,11 @@ fresh-install test uses SQLx's runtime `Migrator` loaded from
 `migrations/postgres/` and verifies that migration versions 1 and 2 are
 recorded. The upgrade test separately starts from the version-one DDL and
 checks the version-two backfill and non-negative size constraint. This
-validates the fresh-install migration path, but does not yet constitute a
-PostgreSQL runtime database backend or CRUD support.
+validates the fresh-install migration path. An internal PostgreSQL connection
+adapter now also opens a pool, applies these migrations through SQLx, and
+reports the applied schema version; its integration test uses an isolated
+schema. The public Database facade still uses SQLite only, and PostgreSQL
+domain CRUD operations and facade dispatch are not yet implemented.
 
 ## Shared backend contract tests
 
