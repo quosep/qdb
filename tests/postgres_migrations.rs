@@ -74,7 +74,7 @@ async fn postgres_migrations_support_fresh_install_and_v1_upgrade() {
             .fetch_all(&fresh_pool)
             .await
             .expect("read applied migration versions");
-    assert_eq!(applied_versions, vec![1, 2]);
+    assert_eq!(applied_versions, vec![1, 2, 3]);
     fresh_pool.close().await;
 
     create_schema(&admin, "qdb_migration_upgrade").await;
