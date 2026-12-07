@@ -45,7 +45,7 @@ async fn contract_persists_ordered_append_only_run_history() {
         .store_report(
             &run.id,
             "quosep.qreport",
-            1,
+            "0.1.0",
             "json",
             &json!({"summary": "contract test"}),
         )
