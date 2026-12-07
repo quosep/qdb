@@ -110,7 +110,7 @@ impl SqliteBackend {
         Ok(latest_migration_id)
     }
 
-    pub(crate) fn latest_latest_migration_id() -> i64 {
+    pub(crate) fn latest_migration_id() -> i64 {
         sqlx::migrate!("./migrations")
             .iter()
             .last()
