@@ -52,14 +52,14 @@ impl PostgresBackend {
     }
 
     pub(crate) async fn health_check(&self) -> Result<DatabaseHealth> {
-        let schema_version: i64 = sqlx::query_scalar(
+        let latest_migration_id: i64 = sqlx::query_scalar(
             "SELECT COALESCE(MAX(version), 0) FROM _sqlx_migrations WHERE success = TRUE",
         )
         .fetch_one(&self.pool)
         .await?;
 
         Ok(DatabaseHealth {
-            schema_version,
+            latest_migration_id,
             // PostgreSQL does not expose SQLite's integrity_check pragma.
             // A successful query and migration lookup are the health signal.
             integrity_messages: vec!["ok".to_owned()],
@@ -97,7 +97,7 @@ mod tests {
             .health_check()
             .await
             .expect("check PostgreSQL health");
-        assert_eq!(health.schema_version, 2);
+        assert_eq!(health.latest_migration_id, 2);
         assert!(health.is_ok());
 
         backend.close().await;
