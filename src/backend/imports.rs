@@ -13,10 +13,10 @@ impl SqliteBackend {
                 export.format
             )));
         }
-        if export.version != 1 {
+        if export.qdb_version != crate::QDB_VERSION {
             return Err(QdbError::InvalidExport(format!(
-                "unsupported version {}",
-                export.version
+                "unsupported QDB SemVer {}",
+                export.qdb_version
             )));
         }
 
@@ -100,12 +100,12 @@ impl SqliteBackend {
                     )));
                 }
                 sqlx::query(
-                    "INSERT INTO reports (id, run_id, schema_id, schema_version, format, document_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    "INSERT INTO reports (id, run_id, schema_id, component_version, format, document_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
                 )
                 .bind(&report.id)
                 .bind(&report.run_id)
                 .bind(&report.schema_id)
-                .bind(i64::from(report.schema_version))
+                .bind(&report.component_version)
                 .bind(&report.format)
                 .bind(serde_json::to_string(&report.document)?)
                 .bind(report.created_at.to_rfc3339())
