@@ -97,7 +97,7 @@ mod tests {
             .health_check()
             .await
             .expect("check PostgreSQL health");
-        assert_eq!(health.latest_migration_id, 2);
+        assert_eq!(health.latest_migration_id, 3);
         assert!(health.is_ok());
 
         backend.close().await;
