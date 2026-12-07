@@ -98,6 +98,12 @@ async fn postgres_migrations_support_fresh_install_and_legacy_upgrade() {
         .expect("insert upgrade fixture run");
     upgrade
         .execute(
+            "INSERT INTO reports (id, run_id, schema_id, schema_version, format, document_json, created_at) VALUES ('report', 'run', 'quosep.qreport', 1, 'json', '{}'::jsonb, NOW())",
+        )
+        .await
+        .expect("insert pre-upgrade report");
+    upgrade
+        .execute(
             "INSERT INTO artifacts (id, run_id, name, media_type, data, created_at) VALUES ('artifact', 'run', 'fixture', 'application/octet-stream', decode('01020304', 'hex'), NOW())",
         )
         .await
