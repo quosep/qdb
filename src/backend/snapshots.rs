@@ -71,7 +71,7 @@ impl SqliteBackend {
                 .collect::<Result<Vec<_>>>()?;
 
             let report_rows = sqlx::query(
-                "SELECT id, run_id, schema_id, schema_version, format, document_json, created_at FROM reports WHERE run_id = ? ORDER BY created_at, id",
+                "SELECT id, run_id, schema_id, component_version, format, document_json, created_at FROM reports WHERE run_id = ? ORDER BY created_at, id",
             )
             .bind(&run.id)
             .fetch_all(&mut **tx)
@@ -147,7 +147,7 @@ impl SqliteBackend {
         tx.commit().await?;
         Ok(ExperimentExport {
             format: "quosep.qdb.experiment".to_owned(),
-            version: 1,
+            qdb_version: crate::QDB_VERSION.into(),
             exported_at: Utc::now(),
             experiment: snapshot.experiment,
             runs,
