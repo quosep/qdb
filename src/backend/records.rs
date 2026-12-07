@@ -71,7 +71,7 @@ impl SqliteBackend {
             id: Uuid::new_v4().to_string(),
             run_id: run_id.to_owned(),
             schema_id: schema_id.to_owned(),
-            component_version,
+            component_version: component_version.to_owned(),
             format: format.to_owned(),
             document: document.clone(),
             created_at: Utc::now(),
