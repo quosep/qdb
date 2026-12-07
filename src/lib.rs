@@ -281,7 +281,7 @@ impl Database {
         self.pool.close().await;
     }
 
-    /// Check SQLite page/index integrity and report the current migration version.
+    /// Check SQLite page/index integrity and report the latest applied migration ID.
     pub async fn health_check(&self) -> Result<DatabaseHealth> {
         let (latest_migration_id, integrity_messages) = self.pool.health_check().await?;
         Ok(DatabaseHealth {
@@ -463,7 +463,7 @@ impl Database {
         self.pool.events(run_id).await
     }
 
-    /// Import a QDB-SemVer-governed experiment export atomically.
+    /// Import an export governed by the QDB component SemVer atomically.
     ///
     /// Existing identifiers are preserved. Importing into a database that
     /// already contains any of those identifiers fails and rolls back entirely.
@@ -479,7 +479,7 @@ impl Database {
         self.import_experiment(&export).await
     }
 
-    /// Export an experiment as a QDB-SemVer-governed JSON document.
+    /// Export an experiment as a JSON document governed by QDB SemVer.
     ///
     /// Unlike an ExperimentSnapshot, this includes artifact bytes encoded as
     /// standard base64 so the export is self-contained and portable. Metadata
@@ -946,6 +946,7 @@ mod tests {
         assert_eq!(run_snapshot.events.len(), 2);
         assert_eq!(run_snapshot.results[0].name, "measurement");
         assert_eq!(run_snapshot.reports[0].schema_id, "quosep.qreport");
+        assert_eq!(run_snapshot.reports[0].component_version, "0.3.0");
         assert_eq!(run_snapshot.artifacts[0].id, artifact.id);
         assert_eq!(run_snapshot.artifacts[0].size_bytes, bytes.len());
 
