@@ -12,7 +12,7 @@ INSERT INTO reports_new (
     id, run_id, schema_id, component_version, format, document_json, created_at
 )
 SELECT
-    id, run_id, schema_id, CAST(schema_version AS TEXT), format, document_json, created_at
+    id, run_id, schema_id, ('0.0.0+legacy-schema.' || CAST(schema_version AS TEXT)), format, document_json, created_at
 FROM reports;
 
 DROP TABLE reports;
