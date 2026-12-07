@@ -13,6 +13,7 @@ use std::path::Path;
 
 const INITIAL: &str = include_str!("../migrations/postgres/0001_initial.sql");
 const ARTIFACT_SIZE: &str = include_str!("../migrations/postgres/0002_artifact_size.sql");
+const REPORT_COMPONENT_VERSION: &str = include_str!("../migrations/postgres/0003_report_component_version.sql");
 
 async fn create_schema(pool: &PgPool, schema: &str) {
     sqlx::query(&format!("DROP SCHEMA IF EXISTS {schema} CASCADE"))
@@ -35,7 +36,7 @@ async fn connect_schema(url: &str, schema: &str) -> PgConnection {
 }
 
 #[tokio::test]
-async fn postgres_migrations_support_fresh_install_and_v1_upgrade() {
+async fn postgres_migrations_support_fresh_install_and_legacy_upgrade() {
     let Ok(url) = std::env::var("QDB_TEST_POSTGRES_URL") else {
         // Local SQLite-only development does not require a PostgreSQL server.
         return;
@@ -111,6 +112,16 @@ async fn postgres_migrations_support_fresh_install_and_v1_upgrade() {
         .await
         .expect("read backfilled artifact size");
     assert_eq!(size, 4, "upgrade must backfill existing artifact bytes");
+
+    upgrade
+        .execute(REPORT_COMPONENT_VERSION)
+        .await
+        .expect("apply report component-version migration");
+    let component_version: String = sqlx::query_scalar("SELECT component_version FROM reports WHERE id = 'report'")
+        .fetch_one(&mut upgrade)
+        .await
+        .expect("read report component version after migration");
+    assert_eq!(component_version, "1");
 
     let non_negative_constraint: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM information_schema.check_constraints WHERE constraint_schema = current_schema() AND constraint_name LIKE '%size_bytes%')",
