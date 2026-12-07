@@ -27,22 +27,17 @@ pub(crate) struct PostgresBackend {
 #[allow(dead_code)]
 impl PostgresBackend {
     pub(crate) async fn connect(url: &str, max_connections: u32) -> Result<Self> {
-        let options = PgConnectOptions::from_str(url)
-            .map_err(sqlx::Error::Configuration)?;
+        let options = PgConnectOptions::from_str(url).map_err(sqlx::Error::Configuration)?;
         Self::connect_with(options, max_connections).await
     }
 
-    async fn connect_with(
-        options: PgConnectOptions,
-        max_connections: u32,
-    ) -> Result<Self> {
+    async fn connect_with(options: PgConnectOptions, max_connections: u32) -> Result<Self> {
         let pool = PgPoolOptions::new()
             .max_connections(max_connections.max(1))
             .connect_with(options)
             .await?;
 
-        let migrator = sqlx::migrate::Migrator::new(Path::new("./migrations/postgres"))
-            .await?;
+        let migrator = sqlx::migrate::Migrator::new(Path::new("./migrations/postgres")).await?;
         migrator.run(&pool).await?;
 
         Ok(Self { pool })
@@ -98,7 +93,10 @@ mod tests {
             .await
             .expect("connect backend and apply migrations");
 
-        let health = backend.health_check().await.expect("check PostgreSQL health");
+        let health = backend
+            .health_check()
+            .await
+            .expect("check PostgreSQL health");
         assert_eq!(health.schema_version, 2);
         assert!(health.is_ok());
 
