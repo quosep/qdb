@@ -129,7 +129,7 @@ async fn postgres_migrations_support_fresh_install_and_legacy_upgrade() {
             .fetch_one(&mut upgrade)
             .await
             .expect("read report component version after migration");
-    assert_eq!(component_version, "1");
+    assert_eq!(component_version, "0.0.0+legacy-schema.1");
 
     let non_negative_constraint: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM information_schema.check_constraints WHERE constraint_schema = current_schema() AND constraint_name LIKE '%size_bytes%')",
