@@ -35,6 +35,8 @@ pub enum QdbError {
     RunNotRunning(String),
     #[error("invalid QDB export: {0}")]
     InvalidExport(String),
+    #[error("invalid producer component SemVer: {0}")]
+    InvalidComponentVersion(String),
     #[error("artifact payload is too large for SQLite: {0} bytes")]
     ArtifactTooLarge(usize),
     #[error("invalid backup destination: {0}")]
@@ -412,6 +414,8 @@ impl Database {
         format: &str,
         document: &Value,
     ) -> Result<ReportRecord> {
+        semver::Version::parse(component_version)
+            .map_err(|_| QdbError::InvalidComponentVersion(component_version.to_owned()))?;
         self.pool
             .store_report(run_id, schema_id, component_version, format, document)
             .await
