@@ -27,7 +27,7 @@ pub(crate) struct PostgresBackend {
 #[allow(dead_code)]
 impl PostgresBackend {
     pub(crate) async fn connect(url: &str, max_connections: u32) -> Result<Self> {
-        let options = PgConnectOptions::from_str(url).map_err(sqlx::Error::Configuration)?;
+        let options = PgConnectOptions::from_str(url)?;
         Self::connect_with(options, max_connections).await
     }
 
@@ -88,7 +88,7 @@ mod tests {
             .await
             .expect("create isolated runtime schema");
 
-        let options = admin_options.options([("search_path", schema)]);
+        let options = admin_options.clone().options([("search_path", schema)]);
         let backend = PostgresBackend::connect_with(options, 2)
             .await
             .expect("connect backend and apply migrations");
