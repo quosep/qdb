@@ -99,6 +99,9 @@ impl SqliteBackend {
                         report.id
                     )));
                 }
+                semver::Version::parse(&report.component_version).map_err(|_| {
+                    QdbError::InvalidComponentVersion(report.component_version.clone())
+                })?;
                 sqlx::query(
                     "INSERT INTO reports (id, run_id, schema_id, component_version, format, document_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
                 )
