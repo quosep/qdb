@@ -840,7 +840,8 @@ mod tests {
 
         let report = serde_json::json!({"schema": "quosep.qreport", "qreport_version": "0.3.0"});
         assert!(matches!(
-            db.store_report(&run.id, "quosep.qreport", "schema-v1", "json", &report).await,
+            db.store_report(&run.id, "quosep.qreport", "schema-v1", "json", &report)
+                .await,
             Err(QdbError::InvalidComponentVersion(_))
         ));
         db.store_report(&run.id, "quosep.qreport", "0.3.0", "json", &report)
