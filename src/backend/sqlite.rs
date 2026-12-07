@@ -47,12 +47,12 @@ impl SqliteBackend {
         let integrity_messages: Vec<String> = sqlx::query_scalar("PRAGMA integrity_check")
             .fetch_all(&self.pool)
             .await?;
-        let schema_version: i64 = sqlx::query_scalar(
+        let latest_migration_id: i64 = sqlx::query_scalar(
             "SELECT COALESCE(MAX(version), 0) FROM _sqlx_migrations WHERE success = 1",
         )
         .fetch_one(&self.pool)
         .await?;
-        Ok((schema_version, integrity_messages))
+        Ok((latest_migration_id, integrity_messages))
     }
 
     pub(crate) async fn checkpoint_wal(
@@ -100,17 +100,17 @@ impl SqliteBackend {
             ));
         }
 
-        let schema_version: i64 = sqlx::query_scalar(
+        let latest_migration_id: i64 = sqlx::query_scalar(
             "SELECT COALESCE(MAX(version), 0) FROM _sqlx_migrations WHERE success = 1",
         )
         .fetch_one(&pool)
         .await
         .map_err(|error| format!("missing QDB migration metadata: {error}"))?;
         pool.close().await;
-        Ok(schema_version)
+        Ok(latest_migration_id)
     }
 
-    pub(crate) fn latest_schema_version() -> i64 {
+    pub(crate) fn latest_latest_migration_id() -> i64 {
         sqlx::migrate!("./migrations")
             .iter()
             .last()
