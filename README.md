@@ -6,7 +6,7 @@ QDB stores and retrieves data. It does not execute circuits, optimize workloads,
 
 ## Status
 
-QDB is under initial development. The first implementation targets local SQLite storage. PostgreSQL is the planned first server backend; MySQL is intentionally outside the initial scope.
+QDB's public asynchronous API is implemented on local SQLite. PostgreSQL migrations and an internal connection/migration bootstrap exist, but PostgreSQL is not yet a supported selectable backend: the public `Database` facade remains SQLite-only and PostgreSQL domain CRUD/facade dispatch are not implemented. MySQL is outside the current scope.
 
 ## Design
 
@@ -90,7 +90,11 @@ these modules. Completing a run and appending its lifecycle event remain one
 SQLite transaction.
 
 The planned contract and PostgreSQL acceptance criteria are documented in
-[`docs/backend-contract.md`](docs/backend-contract.md).
+[`docs/backend-contract.md`](docs/backend-contract.md). The internal
+`PostgresBackend` currently opens a pool, applies its migrations, and reports
+the applied schema version for integration testing; it is not wired into the
+public `Database` facade. See the [platform QDB specification](https://github.com/quosep/docs/blob/main/specifications/qdb.md)
+for the current supported-backend boundary.
 
 This is an incremental internal boundary, not yet a pluggable multi-backend
 interface: SQL dialect, transaction, and connection details remain SQLite-specific. PostgreSQL support will
