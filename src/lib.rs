@@ -45,6 +45,9 @@ pub enum QdbError {
 
 pub type Result<T> = std::result::Result<T, QdbError>;
 
+/// QDB component SemVer; governs portable export and public persistence contracts.
+pub const QDB_VERSION: &str = env!("CARGO_PKG_VERSION");
+
 /// Backend configuration. SQLite is the only enabled backend in this release.
 #[derive(Debug, Clone)]
 pub struct DatabaseConfig {
@@ -137,7 +140,7 @@ pub struct ReportRecord {
     pub id: String,
     pub run_id: String,
     pub schema_id: String,
-    pub schema_version: u32,
+    pub component_version: String,
     pub format: String,
     pub document: Value,
     pub created_at: DateTime<Utc>,
@@ -192,8 +195,8 @@ pub struct WalCheckpointResult {
 /// Result of checking the SQLite database and its applied migrations.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct DatabaseHealth {
-    /// Highest successfully applied SQLx migration version.
-    pub schema_version: i64,
+    /// Highest successfully applied immutable SQLx migration identifier.
+    pub latest_migration_id: i64,
     /// Messages returned by SQLite's integrity_check pragma.
     /// A healthy database returns exactly ["ok"].
     pub integrity_messages: Vec<String>,
@@ -237,11 +240,11 @@ pub struct RunSnapshot {
     pub artifacts: Vec<ArtifactRecord>,
 }
 
-/// Versioned, portable representation of one experiment and all its data.
+/// Portable representation of one experiment and all its data, governed by QDB SemVer.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ExperimentExport {
     pub format: String,
-    pub version: u32,
+    pub qdb_version: String,
     pub exported_at: DateTime<Utc>,
     pub experiment: Experiment,
     /// Runs are newest first.
@@ -280,9 +283,9 @@ impl Database {
 
     /// Check SQLite page/index integrity and report the current migration version.
     pub async fn health_check(&self) -> Result<DatabaseHealth> {
-        let (schema_version, integrity_messages) = self.pool.health_check().await?;
+        let (latest_migration_id, integrity_messages) = self.pool.health_check().await?;
         Ok(DatabaseHealth {
-            schema_version,
+            latest_migration_id,
             integrity_messages,
         })
     }
@@ -324,13 +327,13 @@ impl Database {
             QdbError::InvalidBackup(format!("cannot resolve {}: {error}", source.display()))
         })?;
 
-        let schema_version = SqliteBackend::validate_backup(&source)
+        let latest_migration_id = SqliteBackend::validate_backup(&source)
             .await
             .map_err(QdbError::InvalidBackup)?;
-        let expected_schema_version = SqliteBackend::latest_schema_version();
-        if schema_version != expected_schema_version {
+        let expected_migration_id = SqliteBackend::latest_migration_id();
+        if latest_migration_id != expected_migration_id {
             return Err(QdbError::InvalidBackup(format!(
-                "schema version {schema_version} does not match required version {expected_schema_version}"
+                "latest migration ID {latest_migration_id} does not match required migration ID {expected_migration_id}"
             )));
         }
 
@@ -347,15 +350,15 @@ impl Database {
         };
 
         match restored.health_check().await {
-            Ok(health) if health.is_ok() && health.schema_version == expected_schema_version => {
+            Ok(health) if health.is_ok() && health.latest_migration_id == expected_migration_id => {
                 Ok(restored)
             }
             Ok(health) => {
                 restored.close().await;
                 let _ = std::fs::remove_file(destination);
                 Err(QdbError::InvalidBackup(format!(
-                    "restored database failed validation: schema version {}, integrity {:?}",
-                    health.schema_version, health.integrity_messages
+                    "restored database failed validation: latest migration ID {}, integrity {:?}",
+                    health.latest_migration_id, health.integrity_messages
                 )))
             }
             Err(error) => {
@@ -405,12 +408,12 @@ impl Database {
         &self,
         run_id: &str,
         schema_id: &str,
-        schema_version: u32,
+        component_version: &str,
         format: &str,
         document: &Value,
     ) -> Result<ReportRecord> {
         self.pool
-            .store_report(run_id, schema_id, schema_version, format, document)
+            .store_report(run_id, schema_id, component_version, format, document)
             .await
     }
 
@@ -460,7 +463,7 @@ impl Database {
         self.pool.events(run_id).await
     }
 
-    /// Import a versioned experiment export atomically.
+    /// Import a QDB-SemVer-governed experiment export atomically.
     ///
     /// Existing identifiers are preserved. Importing into a database that
     /// already contains any of those identifiers fails and rolls back entirely.
@@ -476,7 +479,7 @@ impl Database {
         self.import_experiment(&export).await
     }
 
-    /// Export an experiment as a versioned, JSON-compatible document.
+    /// Export an experiment as a QDB-SemVer-governed JSON document.
     ///
     /// Unlike an ExperimentSnapshot, this includes artifact bytes encoded as
     /// standard base64 so the export is self-contained and portable. Metadata
@@ -794,7 +797,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn reports_database_health_and_schema_version() {
+    async fn reports_database_health_and_latest_migration_id() {
         let directory = tempfile::tempdir().unwrap();
         let db = Database::connect(DatabaseConfig::sqlite(directory.path().join("health.db")))
             .await
@@ -802,7 +805,7 @@ mod tests {
 
         let health = db.health_check().await.unwrap();
         assert!(health.is_ok(), "{:?}", health.integrity_messages);
-        assert_eq!(health.schema_version, 2);
+        assert_eq!(health.latest_migration_id, 2);
         assert_eq!(health.integrity_messages, vec!["ok"]);
 
         db.close().await;
@@ -948,7 +951,7 @@ mod tests {
 
         let export = db.export_experiment(&experiment.id).await.unwrap();
         assert_eq!(export.format, "quosep.qdb.experiment");
-        assert_eq!(export.version, 1);
+        assert_eq!(export.qdb_version, QDB_VERSION);
         assert_eq!(export.runs.len(), 1);
         assert_eq!(
             BASE64
@@ -1022,7 +1025,7 @@ mod tests {
         ));
 
         let mut unsupported_version = export.clone();
-        unsupported_version.version = 2;
+        unsupported_version.qdb_version = "0.3.0".into();
         assert!(matches!(
             invalid_db.import_experiment(&unsupported_version).await,
             Err(QdbError::InvalidExport(_))
