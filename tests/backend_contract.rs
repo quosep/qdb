@@ -111,7 +111,7 @@ async fn contract_exports_and_imports_an_experiment_without_losing_records() {
         .await
         .unwrap();
     source
-        .store_report(&run.id, "example.schema", 2, "json", &json!({"ok": true}))
+        .store_report(&run.id, "example.schema", "0.1.0", "json", &json!({"ok": true}))
         .await
         .unwrap();
     let artifact = source
