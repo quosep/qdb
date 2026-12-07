@@ -63,7 +63,7 @@ impl SqliteBackend {
         &self,
         run_id: &str,
         schema_id: &str,
-        schema_version: u32,
+        component_version: &str,
         format: &str,
         document: &serde_json::Value,
     ) -> Result<ReportRecord> {
@@ -71,18 +71,18 @@ impl SqliteBackend {
             id: Uuid::new_v4().to_string(),
             run_id: run_id.to_owned(),
             schema_id: schema_id.to_owned(),
-            schema_version,
+            component_version,
             format: format.to_owned(),
             document: document.clone(),
             created_at: Utc::now(),
         };
         sqlx::query(
-            "INSERT INTO reports (id, run_id, schema_id, schema_version, format, document_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO reports (id, run_id, schema_id, component_version, format, document_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(&record.id)
         .bind(run_id)
         .bind(schema_id)
-        .bind(i64::from(schema_version))
+        .bind(component_version)
         .bind(format)
         .bind(serde_json::to_string(document)?)
         .bind(record.created_at.to_rfc3339())
@@ -93,7 +93,7 @@ impl SqliteBackend {
 
     pub(crate) async fn reports(&self, run_id: &str) -> Result<Vec<ReportRecord>> {
         let rows = sqlx::query(
-            "SELECT id, run_id, schema_id, schema_version, format, document_json, created_at FROM reports WHERE run_id = ? ORDER BY created_at, id",
+            "SELECT id, run_id, schema_id, component_version, format, document_json, created_at FROM reports WHERE run_id = ? ORDER BY created_at, id",
         )
         .bind(run_id)
         .fetch_all(self.pool())
@@ -112,7 +112,7 @@ impl SqliteBackend {
         let rows = match (schema_id, format) {
             (Some(schema_id), Some(format)) => {
                 sqlx::query(
-                    "SELECT id, run_id, schema_id, schema_version, format, document_json, created_at FROM reports WHERE schema_id = ? AND format = ? ORDER BY created_at DESC, id LIMIT ? OFFSET ?",
+                    "SELECT id, run_id, schema_id, component_version, format, document_json, created_at FROM reports WHERE schema_id = ? AND format = ? ORDER BY created_at DESC, id LIMIT ? OFFSET ?",
                 )
                 .bind(schema_id)
                 .bind(format)
@@ -123,7 +123,7 @@ impl SqliteBackend {
             }
             (Some(schema_id), None) => {
                 sqlx::query(
-                    "SELECT id, run_id, schema_id, schema_version, format, document_json, created_at FROM reports WHERE schema_id = ? ORDER BY created_at DESC, id LIMIT ? OFFSET ?",
+                    "SELECT id, run_id, schema_id, component_version, format, document_json, created_at FROM reports WHERE schema_id = ? ORDER BY created_at DESC, id LIMIT ? OFFSET ?",
                 )
                 .bind(schema_id)
                 .bind(i64::from(limit.max(1)))
@@ -133,7 +133,7 @@ impl SqliteBackend {
             }
             (None, Some(format)) => {
                 sqlx::query(
-                    "SELECT id, run_id, schema_id, schema_version, format, document_json, created_at FROM reports WHERE format = ? ORDER BY created_at DESC, id LIMIT ? OFFSET ?",
+                    "SELECT id, run_id, schema_id, component_version, format, document_json, created_at FROM reports WHERE format = ? ORDER BY created_at DESC, id LIMIT ? OFFSET ?",
                 )
                 .bind(format)
                 .bind(i64::from(limit.max(1)))
@@ -143,7 +143,7 @@ impl SqliteBackend {
             }
             (None, None) => {
                 sqlx::query(
-                    "SELECT id, run_id, schema_id, schema_version, format, document_json, created_at FROM reports ORDER BY created_at DESC, id LIMIT ? OFFSET ?",
+                    "SELECT id, run_id, schema_id, component_version, format, document_json, created_at FROM reports ORDER BY created_at DESC, id LIMIT ? OFFSET ?",
                 )
                 .bind(i64::from(limit.max(1)))
                 .bind(i64::from(offset))
