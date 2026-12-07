@@ -805,7 +805,7 @@ mod tests {
 
         let health = db.health_check().await.unwrap();
         assert!(health.is_ok(), "{:?}", health.integrity_messages);
-        assert_eq!(health.latest_migration_id, 2);
+        assert_eq!(health.latest_migration_id, 3);
         assert_eq!(health.integrity_messages, vec!["ok"]);
 
         db.close().await;
@@ -834,8 +834,8 @@ mod tests {
             .await
             .unwrap();
 
-        let report = serde_json::json!({"schema": "quosep.qreport", "version": 1});
-        db.store_report(&run.id, "quosep.qreport", 1, "json", &report)
+        let report = serde_json::json!({"schema": "quosep.qreport", "qreport_version": "0.3.0"});
+        db.store_report(&run.id, "quosep.qreport", "0.3.0", "json", &report)
             .await
             .unwrap();
 
