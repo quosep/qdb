@@ -62,8 +62,7 @@ pub(crate) fn report_from_row(row: &SqliteRow) -> Result<ReportRecord> {
         id: row.try_get("id")?,
         run_id: row.try_get("run_id")?,
         schema_id: row.try_get("schema_id")?,
-        schema_version: u32::try_from(row.try_get::<i64, _>("schema_version")?)
-            .map_err(|error| QdbError::Database(sqlx::Error::Decode(Box::new(error))))?,
+        component_version: row.try_get("component_version")?,
         format: row.try_get("format")?,
         document: serde_json::from_str(&row.try_get::<String, _>("document_json")?)?,
         created_at: parse_timestamp(&row.try_get::<String, _>("created_at")?)?,
