@@ -838,13 +838,13 @@ mod tests {
             .await
             .unwrap();
 
-        let report = serde_json::json!({"schema": "quosep.qreport", "qreport_version": "0.3.0"});
+        let report = serde_json::json!({"schema": "quosep.qreport", "qreport_version": "0.4.0"});
         assert!(matches!(
             db.store_report(&run.id, "quosep.qreport", "schema-v1", "json", &report)
                 .await,
             Err(QdbError::InvalidComponentVersion(_))
         ));
-        db.store_report(&run.id, "quosep.qreport", "0.3.0", "json", &report)
+        db.store_report(&run.id, "quosep.qreport", "0.4.0", "json", &report)
             .await
             .unwrap();
 
@@ -955,7 +955,7 @@ mod tests {
         assert_eq!(run_snapshot.events.len(), 2);
         assert_eq!(run_snapshot.results[0].name, "measurement");
         assert_eq!(run_snapshot.reports[0].schema_id, "quosep.qreport");
-        assert_eq!(run_snapshot.reports[0].component_version, "0.3.0");
+        assert_eq!(run_snapshot.reports[0].component_version, "0.4.0");
         assert_eq!(run_snapshot.artifacts[0].id, artifact.id);
         assert_eq!(run_snapshot.artifacts[0].size_bytes, bytes.len());
 
@@ -1035,7 +1035,7 @@ mod tests {
         ));
 
         let mut unsupported_version = export.clone();
-        unsupported_version.qdb_version = "0.3.0".into();
+        unsupported_version.qdb_version = "0.4.0".into();
         assert!(matches!(
             invalid_db.import_experiment(&unsupported_version).await,
             Err(QdbError::InvalidExport(_))
