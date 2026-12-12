@@ -44,3 +44,5 @@ jobs:
         run: cargo package --list
       - name: Assemble distributable crate archive
         run: cargo package --no-verify --allow-dirty
+      - name: Verify registry publication without uploading
+        run: cargo publish --dry-run --allow-dirty
